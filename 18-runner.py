@@ -110,14 +110,21 @@ class Runner:
         if not p or not p.proc or p.proc.returncode is not None:
             return False, "مش شغال"
         p.stopping = True
-        try:
-            p.proc.terminate()
-            await asyncio.wait_for(p.proc.wait(), timeout=6)
-        except (asyncio.TimeoutError, ProcessLookupError):
+        for sig in ("term", "kill"):
             try:
-                p.proc.kill()
-            except ProcessLookupError:
-                pass
+                if sig == "term":
+                    p.proc.terminate()
+                else:
+                    p.proc.kill()
+            except (ProcessLookupError, PermissionError) as e:
+                print("[runner] %s %s/%s: %r" % (sig, uid, fname, e), flush=True)
+            try:
+                await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=5)
+                return True, "اتوقف"
+            except asyncio.TimeoutError:
+                continue
+        if p.proc.returncode is None:
+            return False, "السيرفر رفض يوقف العملية. جرب إعادة التشغيل أو استنى شوية."
         return True, "اتوقف"
 
     async def stop_all(self, uid):
