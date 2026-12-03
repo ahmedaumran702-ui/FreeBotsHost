@@ -13,6 +13,10 @@ import config
 MAX_LOG = 200 * 1024
 _CURRENT_UID = [0]
 
+PIP_NAMES = {"telebot": "pyTelegramBotAPI", "PIL": "Pillow", "cv2": "opencv-python-headless",
+             "bs4": "beautifulsoup4", "yaml": "pyyaml", "Crypto": "pycryptodome",
+             "sklearn": "scikit-learn", "dotenv": "python-dotenv"}
+
 
 def _alloc_num(uid):
     return 20000 + (int(uid) % 40000)
@@ -71,12 +75,7 @@ class Runner:
         safe = fname.replace("/", "_").replace("\\", "_")
         return os.path.join(config.USERS_DIR, str(uid), "run_%s.log" % safe)
 
-    async def start(self, uid, fname, path, lang, token=None):
-        if self.is_running(uid, fname):
-            return True, "شغال بالفعل"
-        if self.running_count() >= config.MAX_RUNNING:
-            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
-        udir = path.rsplit("/", 1)[0]
+    async def _spawn(self, uid, fname, path, lang, token, udir):
         n = _alloc_num(uid)
         _CURRENT_UID[0] = uid
         for root, _dirs, files in os.walk(udir):
@@ -89,21 +88,64 @@ class Runner:
         log = open(self.log_path(uid, fname), "ab", buffering=0)
         cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
-               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
-               "BOT_TOKEN": token or ""}
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
-                cwd=udir, env=env, preexec_fn=_limits)
-        except Exception as e:
-            return False, "مش قادر أشغّل الملف: %s" % e
+               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+        if token:
+            env["BOT_TOKEN"] = token
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
+            cwd=udir, env=env, preexec_fn=_limits)
+        return proc
+
+    async def start(self, uid, fname, path, lang, token=None):
+        if self.is_running(uid, fname):
+            return True, "شغال بالفعل"
+        if self.running_count() >= config.MAX_RUNNING:
+            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
-        p.proc, p.stopping, p.started_at, p.token = proc, False, time.time(), token
+        p.token = token
         self.procs[key] = p
-        if p.monitor is None or p.monitor.done():
-            p.monitor = asyncio.ensure_future(self._watch(p))
-        return True, "اتشغّل"
+        for attempt in (1, 2):
+            try:
+                proc = await self._spawn(uid, fname, path, lang, token, udir)
+            except Exception as e:
+                return False, "مش قادر أشغّل الملف: %s" % e
+            p.proc, p.stopping, p.started_at = proc, False, time.time()
+            if p.monitor is None or p.monitor.done():
+                p.monitor = asyncio.ensure_future(self._watch(p))
+            await asyncio.sleep(3)
+            if proc.returncode is None:
+                return True, "اتشغّل"
+            # died instantly: surface the real error
+            p.stopping = True
+            tail = self.tail_log(uid, fname, lines=20)
+            print("[runner] %s/%s died at start (code %s):\n%s"
+                  % (uid, fname, proc.returncode, tail[-1200:]), flush=True)
+            if attempt == 1 and lang == "python":
+                import re as _re
+                m = _re.search(r"No module named '([^'\.]+)", tail)
+                if m:
+                    mod = m.group(1)
+                    pip_name = PIP_NAMES.get(mod, mod)
+                    print("[runner] auto pip install %s for %s/%s" % (pip_name, uid, fname),
+                          flush=True)
+                    try:
+                        pi = await asyncio.create_subprocess_exec(
+                            "pip", "install", "--quiet", "--disable-pip-version-check",
+                            pip_name,
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.DEVNULL)
+                        await asyncio.wait_for(pi.wait(), timeout=120)
+                        if pi.returncode == 0:
+                            continue
+                    except Exception as e:
+                        print("[runner] pip install failed: %r" % e, flush=True)
+                    return False, ("الملف محتاج مكتبة ناقصة (%s) ومحاولة تثبيتها فشلت. "
+                                   "آخر سطور الخطأ:\n%s") % (mod, tail[-1200:])
+            return False, "الملف مات فور التشغيل (كود %s). آخر سطور الخطأ:\n%s" % (
+                proc.returncode, tail[-1200:])
+        return False, "مش قادر أشغّل الملف."
 
     async def stop(self, uid, fname):
         p = self.procs.get(self._key(uid, fname))
