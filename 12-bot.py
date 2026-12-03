@@ -23,6 +23,53 @@ DESC_LONG = ("بوت استضافة بوتات تليجرام:\n"
              "اشتراك Pro: ملفات بلا حدود وحجم حتى 20 ميجا.")
 
 
+def _net_diag():
+    """One-shot network diagnosis at boot: measures raw urllib behaviour to
+    Telegram from inside the container (new connection per call vs one
+    persistent connection). Prints timings to the service logs."""
+    import http.client
+    import socket
+    import time
+    import urllib.request
+    time.sleep(8)
+    url = "https://api.telegram.org/"
+    t0 = time.time()
+    try:
+        infos = socket.getaddrinfo("api.telegram.org", 443)
+        addrs = sorted({i[4][0] for i in infos})
+        print("[netdiag] dns %.2fs addrs=%s" % (time.time() - t0, addrs),
+              flush=True)
+    except Exception as e:
+        print("[netdiag] dns FAIL %.1fs %r" % (time.time() - t0, e), flush=True)
+    for i in range(4):
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(url, timeout=70) as r:
+                r.read(16)
+            print("[netdiag] urlopen#%d ok %.1fs" % (i, time.time() - t0),
+                  flush=True)
+        except Exception as e:
+            print("[netdiag] urlopen#%d FAIL %.1fs %r"
+                  % (i, time.time() - t0, e), flush=True)
+        time.sleep(1)
+    try:
+        t0 = time.time()
+        conn = http.client.HTTPSConnection("api.telegram.org", 443,
+                                           timeout=70)
+        for i in range(4):
+            t1 = time.time()
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            resp.read(16)
+            print("[netdiag] keepalive#%d ok %.1fs (conn open +%.1fs)"
+                  % (i, time.time() - t1, time.time() - t0), flush=True)
+            time.sleep(1)
+        conn.close()
+    except Exception as e:
+        print("[netdiag] keepalive FAIL %r" % e, flush=True)
+    print("[netdiag] done", flush=True)
+
+
 async def refresh_commands(bot, owner):
     base = [BotCommand("start", "تشغيل البوت"),
             BotCommand("about", "عن البوت")]
@@ -223,6 +270,8 @@ async def post_shutdown(app: Application):
 
 
 def main():
+    import threading
+    threading.Thread(target=_net_diag, daemon=True).start()
     db = DB()
     app = Application.builder().token(config.BOT_TOKEN).build()
 
