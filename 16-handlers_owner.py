@@ -100,6 +100,8 @@ def _channel_from_link(text):
 async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Group 0: panel button + awaiting-input flows. Falls through silently otherwise."""
     db = _db(ctx)
+    if update.effective_user is None:
+        return
     uid = update.effective_user.id
     if not db.is_admin(uid):
         return
