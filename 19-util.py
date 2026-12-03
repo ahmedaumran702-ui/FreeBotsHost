@@ -122,6 +122,13 @@ def join_kb(channels):
     return InlineKeyboardMarkup(rows)
 
 
+def fmt_site_plan(db, u):
+    if db.site_active(u):
+        days = max(0, int((u["site_until"] - time.time()) / 86400))
+        return "Pro مواقع (باقي %d يوم)" % days
+    return "مجاني (موقع واحد)"
+
+
 def fmt_plan(db, u):
     if db.pro_active(u):
         days = max(0, int((u["pro_until"] - time.time()) / 86400))
