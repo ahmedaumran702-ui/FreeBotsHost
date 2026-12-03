@@ -174,6 +174,8 @@ class Runner:
                 p.monitor = asyncio.ensure_future(self._watch(p))
             await asyncio.sleep(3)
             if proc.returncode is None:
+                await self.stop_token_conflicts(
+                    uid, fname, token or extract_token(path))
                 return True, "اتشغّل"
             # died instantly: surface the real error
             p.stopping = True
@@ -212,6 +214,27 @@ class Runner:
             return False, "الملف مات فور التشغيل (كود %s). آخر سطور الخطأ:\n%s" % (
                 proc.returncode, tail[-1200:])
         return False, "مش قادر أشغّل الملف."
+
+    async def stop_token_conflicts(self, uid, fname, token):
+        """Stop the same user's other running files that use the same bot token.
+        Two long-poll processes on one token fight over updates (409s) and the
+        user sees a broken bot, so starting one quietly stops the duplicate."""
+        if not token:
+            return
+        for key, p in list(self.procs.items()):
+            if key == self._key(uid, fname):
+                continue
+            if p.uid != uid or not p.proc or p.proc.returncode is not None:
+                continue
+            other = p.token
+            if not other:
+                other_path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
+                other = extract_token(other_path)
+            if other and other == token:
+                await self.stop(p.uid, p.file)
+                await self.notify(
+                    uid, "لقيت ملف تاني (%s) شغال بنفس توكن البوت، وقّفته عشان "
+                         "مايحصلش تعارض في التحديثات." % p.file)
 
     async def set_webhook(self, token, url):
         import aiohttp
