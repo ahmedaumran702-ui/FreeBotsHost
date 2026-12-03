@@ -121,11 +121,14 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if awaiting == "broadcast":
         ctx.user_data["bc_text"] = text
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("ابعت", callback_data="own:bc:send"),
-            InlineKeyboardButton("إلغاء", callback_data="own:bc:cancel")]])
-        await update.message.reply_text("الرسالة:\n%s\n\nهتتبعت لـ %d مستخدم. متأكد؟"
-                                        % (text, len(db.state["users"])), reply_markup=kb)
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("ابعت", callback_data="own:bc:send")],
+            [InlineKeyboardButton("ابعت وثبّت في كل شات",
+                                  callback_data="own:bc:sendpin")],
+            [InlineKeyboardButton("إلغاء", callback_data="own:bc:cancel")]])
+        await update.message.reply_text(
+            "الرسالة:\n%s\n\nهتتبعت لـ %d مستخدم. تحب تبعت بس ولا تبعت وتثبّتها "
+            "في شات كل واحد؟" % (text, len(db.state["users"])), reply_markup=kb)
     elif awaiting == "welcome" and is_owner:
         db.state["settings"]["welcome"] = text
         db.mark()
