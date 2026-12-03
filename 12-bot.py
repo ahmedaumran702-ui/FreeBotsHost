@@ -17,12 +17,12 @@ import util
 from db import DB
 from runner import Runner
 
-DESC_SHORT = "استضف بوتاتك مجاناً: ارفع ملفات بايثون أو PHP وشغّلها من ملفاتي."
-DESC_LONG = ("بوت استضافة بوتات تليجرام:\n"
+DESC_SHORT = "استضف بوتاتك: خطة مجانية وخطة Pro مدفوعة. ارفع ملفات بايثون أو PHP وشغّلها من ملفاتي."
+DESC_LONG = ("بوت استضافة بوتات تليجرام - خطة مجانية وخطة Pro مدفوعة:\n"
              "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
              "وراجع سجلاتها من قايمة ملفاتي.\n"
              "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
-             "اشتراك Pro: ملفات بلا حدود وحجم حتى 20 ميجا.")
+             "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا.")
 
 
 def _net_diag():
@@ -276,6 +276,10 @@ async def post_init(app: Application):
     db.set_bot(app.bot)
     await db.load()
     runner.auto_restart = db.state["settings"].get("auto_restart", True)
+    if not db.state.get("_gift5"):
+        db.state["settings"]["gift_amount"] = 5
+        db.state["_gift5"] = True
+        db.mark()
     await refresh_commands(app.bot, db.state.get("owner"))
     try:
         await app.bot.set_my_short_description(DESC_SHORT)
@@ -313,17 +317,42 @@ async def post_init(app: Application):
             for k in list(db.state["users"].keys()):
                 runner.truncate_log(int(k))
                 u = db.state["users"].get(k)
-                if u and u.get("plan") == "pro" and u.get("pro_until") and \
-                        u["pro_until"] <= now:
-                    u["plan"] = "free"
-                    u["pro_lang"] = None
-                    db.mark()
-                    try:
-                        await app.bot.send_message(
-                            int(k), "اشتراكك Pro خلص ورجعت للخطة المجانية. "
-                                    "تقدر تجدّد في أي وقت من زرار اشتراك Pro.")
-                    except Exception:
-                        pass
+                if u and u.get("plan") == "pro" and u.get("pro_until"):
+                    until = u["pro_until"]
+                    if until <= now and until < 10 ** 10 - 1:
+                        # expired: back to free and stop their bots right away
+                        u["plan"] = "free"
+                        u["pro_lang"] = None
+                        u["pro_until"] = 0
+                        u["pro_warned"] = False
+                        db.mark()
+                        try:
+                            await runner.stop_all(int(k))
+                        except Exception as e:
+                            print("[pro] stop_all %s: %r" % (k, e), flush=True)
+                        for m in u.get("files", []):
+                            m["running"] = False
+                        db.mark()
+                        try:
+                            await app.bot.send_message(
+                                int(k), "انتهى اشتراك Pro بتاعك ورجعت للخطة المجانية.\n"
+                                        "البوتات اللي كانت شغالة اتوقفت تلقائيًا.\n"
+                                        "تقدر تجدّد في أي وقت من زرار اشتراك Pro.")
+                        except Exception:
+                            pass
+                    elif (until < 10 ** 10 - 1 and not u.get("pro_warned")
+                          and until - now <= 86400):
+                        # less than 24h left: warn once with the time left
+                        u["pro_warned"] = True
+                        db.mark()
+                        hrs = max(1, int((until - now) // 3600))
+                        try:
+                            await app.bot.send_message(
+                                int(k), "تنبيه: فاضل %d ساعة على انتهاء اشتراك Pro بتاعك.\n"
+                                        "لما ينتهي، البوتات بتاعتك هتتوقف تلقائيًا.\n"
+                                        "جدد قبل الميعاد عشان تفضل شغالة." % hrs)
+                        except Exception:
+                            pass
     asyncio.ensure_future(save_loop())
 
     async def resume():
