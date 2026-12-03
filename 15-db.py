@@ -12,20 +12,32 @@ import time
 import config
 
 DEFAULT_WELCOME = (
+    "أهلاً بيك يا {name} في بوت الاستضافة.\n"
+    "خطتك الحالية: {plan}\n"
+    "رصيدك: {points} نقطة\n\n"
+    "من هنا تقدر ترفع ملفات بايثون أو PHP، تفحصها، وتشغّلها وتوقفها في أي وقت من قايمة ملفاتي.\n"
+    "كل رفع ناجح بيكلّف 5 نقاط. تقدر تجمّع نقاط من الهدية اليومية ومن دعوة صحابك برابطك الخاص."
+)
+
+OLD_WELCOME = (
     "أهلاً {name} 👋\n"
     "رقمك (ID): {id}\n\n"
     "ده بوت استضافة بوتات مجاني: ارفع ملفات بايثون أو PHP وهتشتغل على طول.\n"
     "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
     "اختار من القايمة تحت 👇"
 )
+OLD_GIFT_TEXT = "هدية اليوم: {amount} مكان إضافي للملفات لمدة 24 ساعة 🎁"
+
+UPLOAD_COST = 5          # points per successful upload
+INVITE_REWARD = 5        # points for the inviter on a successful invite
+START_POINTS = 50        # starting balance for every new user
 
 DEFAULTS = {
     "welcome": DEFAULT_WELCOME,
     "forced_channels": [],
     "gift_enabled": True,
-    "gift_type": "slots",       # slots | pro_hours
-    "gift_amount": 2,
-    "gift_text": "هدية اليوم: {amount} مكان إضافي للملفات لمدة 24 ساعة 🎁",
+    "gift_amount": 10,           # points per daily gift
+    "gift_text": "هدية اليوم: {amount} نقطة اتضافت لرصيدك",
     "join_notify": True,
     "maintenance": False,
     "invites_reward": 5,
@@ -53,6 +65,33 @@ class DB:
     def _apply(self, st):
         self.state.update(st)
         self.state["settings"] = {**DEFAULTS, **st.get("settings", {})}
+        # swap untouched old defaults that still carry emoji
+        if self.state["settings"].get("welcome") == OLD_WELCOME:
+            self.state["settings"]["welcome"] = DEFAULT_WELCOME
+        if self.state["settings"].get("gift_text") == OLD_GIFT_TEXT:
+            self.state["settings"]["gift_text"] = DEFAULTS["gift_text"]
+        # migrate old single-running-file state to per-file flags
+        for u in self.state["users"].values():
+            main = u.pop("main", None)
+            was_running = u.pop("running", False)
+            u.pop("pro_req", None)
+            u.setdefault("points", START_POINTS)
+            for m in u.get("files", []):
+                m.setdefault("running", False)
+                m.setdefault("token", None)
+                m.setdefault("added", u.get("joined", 0))
+                if was_running and main and m["name"] == main:
+                    m["running"] = True
+        # migrate forced channels from plain usernames to dicts
+        fixed = []
+        for ch in self.state["settings"].get("forced_channels", []):
+            if isinstance(ch, dict):
+                fixed.append(ch)
+            else:
+                uname = str(ch).lstrip("@")
+                fixed.append({"id": "@" + uname, "title": "@" + uname,
+                              "url": "https://t.me/%s" % uname})
+        self.state["settings"]["forced_channels"] = fixed
 
     async def load(self):
         chat_id = config.BACKUP_CHAT_ID
@@ -125,9 +164,9 @@ class DB:
                 "plan": "free", "pro_lang": None, "pro_until": 0,
                 "blocked": False, "refs": 0, "ref_by": ref_by,
                 "joined": int(time.time()), "last_gift": 0,
-                "files": [], "main": None, "running": False,
+                "points": START_POINTS,
+                "files": [],
                 "extra_slots": 0, "extra_slots_until": 0,
-                "pro_req": None,
             }
             self.state["users"][key] = u
             if ref_by and str(ref_by) in self.state["users"] and str(ref_by) != key:
@@ -154,6 +193,12 @@ class DB:
         if u.get("extra_slots_until", 0) > time.time():
             slots += u.get("extra_slots", 0)
         return slots, config.FREE_MAX_SIZE
+
+    def limits_for(self, uid, u):
+        """The owner uploads without limits and without points."""
+        if self.is_owner(uid):
+            return config.PRO_MAX_FILES, config.PRO_MAX_SIZE
+        return self.limits(u)
 
     def find_by_username(self, username):
         username = (username or "").lstrip("@").lower()
