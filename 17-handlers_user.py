@@ -93,6 +93,19 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    try:
+        await _on_document(update, ctx)
+    except Exception as e:
+        print("[doc] handler failed: %r" % e, flush=True)
+        try:
+            await update.message.reply_text(
+                "حصل خطأ غير متوقع وأنا بستقبل الملف. جرب تاني، ولو كرر معاك "
+                "ابعت الملف تاني بعد شوية.")
+        except Exception:
+            pass
+
+
+async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db, runner = _db(ctx), _runner(ctx)
     uid = update.effective_user.id
     u = db.user(uid)
@@ -111,7 +124,8 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     doc = update.message.document
     fname = os.path.basename(doc.file_name or "")
     ua = ctx.user_data.pop("user_await", None)
-    if ua and ua[0] == "site":
+    low = fname.lower()
+    if (ua and ua[0] == "site") or low.endswith((".zip", ".html", ".htm")):
         await _site_upload(update, ctx, db, uid, u, doc)
         return
     lang = util.lang_of(fname)
@@ -366,9 +380,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if text == util.BTN_UPLOAD:
         await update.message.reply_text(
-            "ابعت ملف بايثون (.py) أو PHP (.php) كـ Document (مش نص).\n"
-            "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.",
-            reply_markup=util.section_kb())
+            "عايز ترفع إيه؟\n\n"
+            "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من ملفاتي.\n"
+            "موقع: ملف zip فيه index.html أو ملف HTML واحد، وهيديك رابط جاهز.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("رفع بوت", callback_data="up:bot"),
+                InlineKeyboardButton("رفع موقع", callback_data="site:new")]]))
     elif text == util.BTN_FILES:
         await update.message.reply_text("ملفاتي",
                                         reply_markup=util.section_kb())
