@@ -220,6 +220,12 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await _show_files(q, db, runner, uid, u)
         return
 
+    if data == "up:bot":
+        await q.message.reply_text(
+            "ابعت ملف البوت كـ Document (مش نص): بايثون (.py) أو PHP (.php).\n"
+            "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.")
+        return
+
     # --- sites ---
     if data.startswith("site:") and u:
         import sites
