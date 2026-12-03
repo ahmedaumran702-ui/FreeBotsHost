@@ -8,11 +8,17 @@ import time
 import config
 
 MAX_LOG = 200 * 1024
+_CURRENT_UID = [0]
+
+
+def _alloc_num(uid):
+    return 20000 + (int(uid) % 40000)
 
 
 def _limits():
-    os.setgid(65534)
-    os.setuid(65534)
+    n = _alloc_num(_CURRENT_UID[0])
+    os.setgid(n)
+    os.setuid(n)
     resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
     resource.setrlimit(resource.RLIMIT_CPU, (3600,) * 2)
     resource.setrlimit(resource.RLIMIT_NPROC, (64,) * 2)
@@ -44,16 +50,25 @@ class Runner:
         return bool(p and p.proc and p.proc.returncode is None)
 
     def log_path(self, uid):
-        return os.path.join(config.RUN_DIR, "%d.log" % uid)
+        return os.path.join(config.USERS_DIR, str(uid), "run.log")
 
     async def start(self, uid, path, lang, label):
         if self.is_running(uid):
             return True, "شغال بالفعل"
         if self.running_count() >= config.MAX_RUNNING:
             return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
-        os.makedirs(config.RUN_DIR, exist_ok=True)
-        os.chmod(path.rsplit("/", 1)[0], 0o777)
-        os.chmod(path, 0o644)
+        udir = path.rsplit("/", 1)[0]
+        n = _alloc_num(uid)
+        _CURRENT_UID[0] = uid
+        for root, _dirs, files in os.walk(udir):
+            os.chown(root, n, n)
+            os.chmod(root, 0o700)
+            for fn in files:
+                fp = os.path.join(root, fn)
+                os.chown(fp, n, n)
+                os.chmod(fp, 0o600)
+        os.chown(udir, n, n)
+        os.chmod(udir, 0o700)
         log = open(self.log_path(uid), "ab", buffering=0)
         cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
