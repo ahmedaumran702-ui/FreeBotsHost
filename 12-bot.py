@@ -126,6 +126,17 @@ async def _wh_proxy(request):
         return web.Response(status=502, text="bot error")
 
 
+async def _on_error(update, ctx):
+    """Last line of defence: log the failure and always answer the user."""
+    print("[error] handler failed: %r" % getattr(ctx, "error", None), flush=True)
+    try:
+        msg = getattr(update, "effective_message", None) if update else None
+        if msg:
+            await msg.reply_text("حصل خطأ غير متوقع، جرب تاني.")
+    except Exception:
+        pass
+
+
 async def _site_serve(request):
     """Serve a user website: static from disk, PHP through its local server."""
     return await sites.serve(request, request.app["db"].state,
@@ -467,6 +478,7 @@ def main():
                                    handlers_user.on_text), group=1)
     app.add_handler(MessageHandler(filters.Document.ALL,
                                    handlers_user.on_document), group=1)
+    app.add_error_handler(_on_error)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback,
                                          pattern=r"^(sub|f|pro|own):"), group=1)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback_admin,
