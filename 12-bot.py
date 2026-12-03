@@ -381,6 +381,32 @@ async def post_init(app: Application):
             for k in list(db.state["users"].keys()):
                 runner.truncate_log(int(k))
                 u = db.state["users"].get(k)
+                if u and u.get("site_plan") == "pro" and u.get("site_until"):
+                    su = u["site_until"]
+                    if su <= now and su < 10 ** 10 - 1:
+                        u["site_plan"] = "free"
+                        u["site_until"] = 0
+                        u["site_warned"] = False
+                        db.mark()
+                        try:
+                            await app.bot.send_message(
+                                int(k), "انتهى اشتراك استضافة المواقع بتاعك.\n"
+                                        "المواقع اللي رفعتها لسه شغالة، لكن الحد "
+                                        "بقى موقع واحد وحجم 3 ميجا، ورفع موقع جديد "
+                                        "محتاج اشتراك. تقدر تجدد من زرار اشتراك Pro.")
+                        except Exception:
+                            pass
+                    elif (su < 10 ** 10 - 1 and not u.get("site_warned")
+                          and su - now <= 86400):
+                        u["site_warned"] = True
+                        db.mark()
+                        hrs = max(1, int((su - now) // 3600))
+                        try:
+                            await app.bot.send_message(
+                                int(k), "تنبيه: فاضل %d ساعة على انتهاء اشتراك "
+                                        "استضافة المواقع بتاعك." % hrs)
+                        except Exception:
+                            pass
                 if u and u.get("plan") == "pro" and u.get("pro_until"):
                     until = u["pro_until"]
                     if until <= now and until < 10 ** 10 - 1:
