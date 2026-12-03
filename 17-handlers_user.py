@@ -115,7 +115,12 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def _syntax_check(path, lang):
-    cmd = ["python3", "-m", "py_compile", path] if lang == "python" else ["php", "-l", path]
+    if lang == "python":
+        cmd = ["python3", "-c",
+               "import py_compile,sys;py_compile.compile(sys.argv[1],cfile='/tmp/pc_%d.pyc',doraise=True)" % os.getpid(),
+               path]
+    else:
+        cmd = ["php", "-l", path]
     try:
         p = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
