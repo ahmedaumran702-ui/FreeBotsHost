@@ -98,6 +98,33 @@ async def cmd_claim(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("الرمز غلط.")
 
 
+async def _wh_proxy(request):
+    """Forward Telegram webhook calls to a user's PHP bot running locally."""
+    import aiohttp
+    runner = request.app["runner"]
+    uid = request.match_info["uid"]
+    fname = request.match_info["fname"]
+    secret = request.match_info["secret"]
+    p = runner.procs.get(runner._key(uid, fname))
+    if not p or not p.wh or not p.proc or p.proc.returncode is not None:
+        return web.Response(status=503, text="bot not running")
+    if secret != p.wh_secret:
+        return web.Response(status=403, text="forbidden")
+    body = await request.read()
+    url = "http://127.0.0.1:%d/%s" % (p.wh_port, fname)
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(url, data=body,
+                              headers={"Content-Type": request.headers.get(
+                                  "Content-Type", "application/json")},
+                              timeout=aiohttp.ClientTimeout(total=20)) as r:
+                out = await r.read()
+                return web.Response(status=r.status, body=out)
+    except Exception as e:
+        print("[wh] proxy %s/%s failed: %r" % (uid, fname, e), flush=True)
+        return web.Response(status=502, text="bot error")
+
+
 async def _health(request):
     return web.Response(text="ok")
 
@@ -259,6 +286,8 @@ async def post_init(app: Application):
     webapp = web.Application()
     webapp.router.add_get("/", _health)
     webapp.router.add_get("/health", _health)
+    webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
+    webapp["runner"] = app.bot_data["runner"]
     wr = web.AppRunner(webapp)
     await wr.setup()
     site = web.TCPSite(wr, "0.0.0.0", config.PORT)
