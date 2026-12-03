@@ -219,10 +219,31 @@ async def _user_net_diag(app):
     print("[bot] user netdiag start: %s %s" % (ok, msg), flush=True)
 
 
+
+
+async def _ytdlp_update():
+    """Best-effort: keep yt-dlp current for user download bots. YouTube
+    changes daily; an outdated extractor is the top cause of failures.
+    Never blocks boot; failures only log."""
+    import asyncio.subprocess
+    await asyncio.sleep(30)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "pip", "install", "-q", "--no-input", "-U", "yt-dlp",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(), 240)
+        tail = (out or b"").decode("utf-8", "replace").strip().splitlines()
+        print("[ytdlp] update rc=%s %s" % (proc.returncode,
+                                           tail[-1] if tail else ""), flush=True)
+    except Exception as e:
+        print("[ytdlp] update failed: %r" % e, flush=True)
+
+
 async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
     asyncio.create_task(_user_net_diag(app))
+    asyncio.create_task(_ytdlp_update())
     db.set_bot(app.bot)
     await db.load()
     await refresh_commands(app.bot, db.state.get("owner"))
