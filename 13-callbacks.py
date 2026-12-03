@@ -8,7 +8,7 @@ from telegram.ext import ContextTypes
 import config
 import util
 from handlers_owner import panel_kb
-from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME
+from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME, SITE_COST
 from handlers_user import _syntax_check, send_files_list
 from runner import extract_token
 
@@ -185,18 +185,22 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text("%s (%s)" % (msg, meta["name"]))
             await _show_file(q, db, runner, uid, u, idx)
         elif act == "logs":
+            import html as _html
             runner.truncate_log(uid, meta["name"])
-            await q.message.reply_text(
-                "<pre>%s</pre>" % runner.tail_log(uid, meta["name"]), parse_mode="HTML")
+            txt = _html.escape(runner.tail_log(uid, meta["name"]), quote=False)
+            await q.message.reply_text("<pre>%s</pre>" % txt, parse_mode="HTML")
         elif act == "check":
             await util.ensure_files(ctx.bot, uid, u)
             path = os.path.join(util.user_dir(uid), meta["name"])
+            import html as _html
             ok, out = await _syntax_check(path, meta["lang"])
             if ok:
                 await q.message.reply_text("الملف %s سليم، مفيهوش أخطاء." % meta["name"])
             else:
-                await q.message.reply_text("في خطأ في %s:\n<code>%s</code>"
-                                           % (meta["name"], out[-1500:]), parse_mode="HTML")
+                await q.message.reply_text(
+                    "في خطأ في %s:\n<code>%s</code>"
+                    % (_html.escape(meta["name"], quote=False),
+                       _html.escape(out[-1500:], quote=False)), parse_mode="HTML")
         elif act == "token":
             ctx.user_data["user_await"] = ("token", idx)
             await q.message.reply_text(
@@ -237,15 +241,42 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 "ابعت ملف الموقع دلوقتي:\n"
                 "- ملف zip فيه index.html (وملفات CSS والصور معاه)، أو\n"
                 "- ملف HTML واحد.\n\n"
-                "لو الموقع PHP هيتشغل لوحده على السيرفر.")
+                "الموقع هيتشغل على طول وهتاخد رابط جاهز، والتكلفة %d نقطة.\n"
+                "لو الموقع PHP هيتشغل لوحده على السيرفر." % SITE_COST)
+            return
+        if act == "link" and len(parts_s) == 3:
+            for s_ in u.get("sites", []):
+                if s_["id"] == parts_s[2]:
+                    await q.message.reply_text(sites.public_url(uid, s_))
+                    return
+            await q.message.reply_text("الموقع مش موجود.")
             return
         if act == "del" and len(parts_s) == 3:
+            site = None
+            for s_ in u.get("sites", []):
+                if s_["id"] == parts_s[2]:
+                    site = s_
+            if not site:
+                await q.message.reply_text("الموقع مش موجود.")
+                return
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("حذف نهائي",
+                                     callback_data="site:delc:%s" % site["id"]),
+                InlineKeyboardButton("إلغاء", callback_data="site:no")]])
+            await q.message.reply_text(
+                "متأكد إنك عايز تمسح موقع %s؟ الرابط هيقف خلاص." % site["name"],
+                reply_markup=kb)
+            return
+        if act == "delc" and len(parts_s) == 3:
             removed = sites.remove_site(u, uid, parts_s[2])
             if removed:
                 db.mark()
                 await q.message.reply_text("الموقع %s اتمسح." % removed["name"])
             else:
                 await q.message.reply_text("الموقع مش موجود.")
+            return
+        if act == "no":
+            await q.message.reply_text("اتلغى الحذف.")
             return
 
     # --- pro: user picks a language, gets the developer's contact ---
@@ -259,9 +290,14 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                  url="https://t.me/AhmedWaelOmran01")]])
         await q.message.reply_text(
             "اشتراك Pro %s - اللي بتاخده فعلياً:\n\n"
+            "للبوتات:\n"
             "• ملفات بلا حدود بدل 3 ملفات في الخطة المجانية\n"
             "• حجم الملف حتى 20 ميجا بدل 1 ميجا\n"
-            "• مساحة أكبر لبوتاتك على السيرفر\n"
+            "• مساحة أكبر لبوتاتك على السيرفر\n\n"
+            "للمواقع:\n"
+            "• 5 مواقع بدل موقع واحد في الخطة المجانية\n"
+            "• حجم الموقع حتى 20 ميجا بدل 3 ميجا\n"
+            "• رابط مباشر لكل موقع، ودعم PHP\n\n"
             "• تقدر تجدد أو توقف وقت ما تحب\n\n"
             "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:"
             % config.LANG_LABEL.get(lang, ""), reply_markup=kb)
@@ -274,24 +310,50 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
         parts = data.split(":")
         act = parts[1] if parts[1] != "bc" else "bc:" + parts[2]
-        if act == "bc:send":
+        if act in ("bc:send", "bc:sendpin"):
             text = ctx.user_data.pop("bc_text", None)
             if not text:
                 await q.message.reply_text("مفيش رسالة محفوظة.")
                 return
-            ok = fail = 0
-            for k in list(db.state["users"].keys()):
-                try:
-                    await ctx.bot.send_message(int(k), text)
-                    ok += 1
-                except Exception:
-                    fail += 1
-                await asyncio.sleep(0.06)
-            await q.message.reply_text("اتبعتت لـ %d (فشل %d)" % (ok, fail))
+            pin = act == "bc:sendpin"
+            await q.message.reply_text(
+                "بدأت الإرسال لـ %d مستخدم%s.\nهبلغك هنا لما يخلص."
+                % (len(db.state["users"]),
+                   "، وهثبّت الرسالة في كل شات" if pin else ""))
+            asyncio.ensure_future(_broadcast(ctx.bot, db, q.message.chat_id,
+                                             text, pin))
         elif act == "bc:cancel":
             ctx.user_data.pop("bc_text", None)
             await q.message.reply_text("اتلغت.")
         return
+
+
+async def _broadcast(bot, db, owner_chat, text, pin):
+    """Send one message to every user, optionally pinning it in each chat."""
+    ok = fail = pinned = pin_fail = 0
+    for k, x in list(db.state["users"].items()):
+        if x.get("blocked"):
+            continue
+        try:
+            m = await bot.send_message(int(k), text)
+            ok += 1
+            if pin:
+                try:
+                    await bot.pin_chat_message(int(k), m.message_id,
+                                               disable_notification=True)
+                    pinned += 1
+                except Exception:
+                    pin_fail += 1
+        except Exception:
+            fail += 1
+        await asyncio.sleep(0.06)
+    summary = "خلصت الإرسال: %d وصل، %d فشل." % (ok, fail)
+    if pin:
+        summary += "\nاتثبتت في %d شات، والتثبيت فشل في %d." % (pinned, pin_fail)
+    try:
+        await bot.send_message(owner_chat, summary)
+    except Exception:
+        pass
 
 
 async def _edit(q, text, kb=None, html=False):
