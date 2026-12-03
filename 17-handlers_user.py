@@ -192,7 +192,7 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     if not re.match(TOKEN_RE, text):
         ctx.user_data["user_await"] = ("token", idx)
         await update.message.reply_text(
-            "التوكن ده شكله غلط. ابعت توكن البوت زي ما BotFather دهولك "
+            "التوكن ده شكله غلط. ابعت توكن البوت زي ما BotFather دهولك"
             "(أرقام:حروف)، أو ابعت كلمة الغاء للإلغاء.")
         return
     meta["token"] = text
@@ -211,9 +211,9 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     db.mark()
     reply = "اتسجل التوكن الجديد."
     if replaced:
-        reply += " واتغيّر جوه الملف نفسه."
+        reply += "واتغيّر جوه الملف نفسه."
     else:
-        reply += " هيتبعت للبوت بتاعك كمتغير بيئة BOT_TOKEN وقت التشغيل."
+        reply += "هيتبعت للبوت بتاعك كمتغير بيئة BOT_TOKEN وقت التشغيل."
     if runner.is_running(uid, meta["name"]):
         await runner.stop(uid, meta["name"])
         ok, msg2 = await runner.start(uid, meta["name"], path, meta["lang"],
@@ -230,7 +230,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = db.user(uid)
     if not u or u.get("blocked"):
         return
-    text = (update.message.text or "").strip().replace("️", "")
+    text = (update.message.text or "").strip()
 
     ua = ctx.user_data.pop("user_await", None)
     if ua and ua[0] == "token":
@@ -241,7 +241,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if db.is_admin(uid):
             return  # the owner's panel handler answers this one
         await update.message.reply_text(
-            "القائمة الرئيسية 👇", reply_markup=util.main_menu(False))
+            "القائمة الرئيسية", reply_markup=util.main_menu(False))
         return
     if text == util.BTN_TIPS:
         await update.message.reply_text(
@@ -260,7 +260,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.",
             reply_markup=util.section_kb())
     elif text == util.BTN_FILES:
-        await update.message.reply_text("📁 ملفاتي",
+        await update.message.reply_text("ملفاتي",
                                         reply_markup=util.section_kb())
         await send_files_list(update.message, db, runner, uid, u)
     elif text == util.BTN_ACCOUNT:
@@ -289,7 +289,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton("Pro بايثون", callback_data="pro:lang:python"),
             InlineKeyboardButton("Pro PHP", callback_data="pro:lang:php")]])
-        await update.message.reply_text("💎 اشتراك Pro",
+        await update.message.reply_text("اشتراك Pro",
                                         reply_markup=util.section_kb())
         await update.message.reply_text(
             "خطة Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها:",
