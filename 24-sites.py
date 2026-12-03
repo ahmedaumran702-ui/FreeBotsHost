@@ -31,14 +31,16 @@ def user_site_dir(uid, sid):
     return os.path.join(sites_root(), str(uid), str(sid))
 
 
-def limits(pro):
+def limits(pro, owner=False):
+    if owner:
+        return config.OWNER_MAX_SITES, config.OWNER_MAX_BYTES
     if pro:
         return config.SITE_PRO_MAX, config.SITE_PRO_BYTES
     return config.SITE_FREE_MAX, config.SITE_FREE_BYTES
 
 
-def validate_upload(u, is_pro, size):
-    max_sites, max_bytes = limits(is_pro)
+def validate_upload(u, is_pro, size, owner=False):
+    max_sites, max_bytes = limits(is_pro, owner)
     if len(u.get("sites", [])) >= max_sites:
         return False, ("وصلت للحد الأقصى (%d موقع). امسح موقع أو اشترك في Pro."
                        % max_sites)
