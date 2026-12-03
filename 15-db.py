@@ -54,6 +54,7 @@ class DB:
             "admins": [],
             "owner": None,
             "settings": dict(DEFAULTS),
+            "sites_counter": 0,
             "bot_username": "",
         }
         self.dirty = False
