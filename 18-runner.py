@@ -75,7 +75,12 @@ class Runner:
         safe = fname.replace("/", "_").replace("\\", "_")
         return os.path.join(config.USERS_DIR, str(uid), "run_%s.log" % safe)
 
+    def flag_path(self, uid, fname):
+        return os.path.join(config.USERS_DIR, str(uid),
+                            ".stop_" + fname.replace("/", "_"))
+
     async def _spawn(self, uid, fname, path, lang, token, udir):
+        import shlex
         n = _alloc_num(uid)
         _CURRENT_UID[0] = uid
         for root, _dirs, files in os.walk(udir):
@@ -85,8 +90,20 @@ class Runner:
                 fp = os.path.join(root, fn)
                 os.chown(fp, n, n)
                 os.chmod(fp, 0o600)
+        try:
+            os.remove(self.flag_path(uid, fname))
+        except OSError:
+            pass
         log = open(self.log_path(uid, fname), "ab", buffering=0)
-        cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
+        # Signals to the setuid'd child are refused by this container (EPERM), so
+        # the child runs under a same-uid shell shim that watches a stop-flag file
+        # and kills its own child when the flag appears. No signals from us needed.
+        inner = " ".join(shlex.quote(c) for c in
+                         (["python3", "-u", path] if lang == "python" else ["php", path]))
+        shim = ("%s & c=$!; while kill -0 $c 2>/dev/null; do "
+                "[ -f %s ] && kill $c 2>/dev/null; sleep 0.3; done; wait $c; exit $?"
+                % (inner, shlex.quote(self.flag_path(uid, fname))))
+        cmd = ["sh", "-c", shim]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
                "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
         if token:
@@ -152,6 +169,16 @@ class Runner:
         if not p or not p.proc or p.proc.returncode is not None:
             return False, "مش شغال"
         p.stopping = True
+        try:
+            open(self.flag_path(uid, fname), "w").close()
+        except OSError as e:
+            print("[runner] stop flag %s/%s: %r" % (uid, fname, e), flush=True)
+        try:
+            await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=6)
+            return True, "اتوقف"
+        except asyncio.TimeoutError:
+            pass
+        # flag route failed (old-style process): try signals as a fallback
         for sig in ("term", "kill"):
             try:
                 if sig == "term":
@@ -161,7 +188,7 @@ class Runner:
             except (ProcessLookupError, PermissionError) as e:
                 print("[runner] %s %s/%s: %r" % (sig, uid, fname, e), flush=True)
             try:
-                await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=5)
+                await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=4)
                 return True, "اتوقف"
             except asyncio.TimeoutError:
                 continue
