@@ -13,7 +13,7 @@ BTN_INVITE = "رابط الدعوة"
 BTN_ACCOUNT = "حسابي"
 BTN_PANEL = "لوحة التحكم"
 BTN_TIPS = "نصائح"
-BTN_BACK = "🔙 رجوع"
+BTN_BACK = "رجوع"
 
 
 def section_kb():
