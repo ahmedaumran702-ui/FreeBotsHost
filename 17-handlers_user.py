@@ -31,7 +31,7 @@ def _runner(ctx):
 
 ABOUT_TEXT = ("بوت استضافة بوتات تليجرام.\n"
               "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n\n"
-              "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
+              "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا.\n"
               "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا.\n\n"
               "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها في ملفاتي وتشغّلها بنفسك.\n"
               "للمساعدة كلم صاحب البوت.")
@@ -63,6 +63,12 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if u.get("blocked"):
         await update.message.reply_text("حسابك متوقف. كلم صاحب البوت.")
         return
+    if (db.state["settings"].get("maintenance")
+            and not db.is_admin(uid)):
+        await update.message.reply_text(
+            db.state["settings"].get("maintenance_text")
+            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+        return
     missing = await util.missing_channels(ctx.bot, db, uid)
     if missing:
         await update.message.reply_text("لازم تشترك في القنوات دي الأول:",
@@ -92,7 +98,9 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not u or u.get("blocked"):
         return
     if db.state["settings"].get("maintenance") and not db.is_admin(uid):
-        await update.message.reply_text("البوت في صيانة دلوقتي، جرب بعدين.")
+        await update.message.reply_text(
+            db.state["settings"].get("maintenance_text")
+            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
         return
     missing = await util.missing_channels(ctx.bot, db, uid)
     if missing:
@@ -240,6 +248,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     u = db.user(uid)
     if not u or u.get("blocked"):
+        return
+    if (db.state["settings"].get("maintenance")
+            and not db.is_admin(uid)):
+        await update.message.reply_text(
+            db.state["settings"].get("maintenance_text")
+            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
         return
     text = (update.message.text or "").strip()
 
