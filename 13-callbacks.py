@@ -222,8 +222,27 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
 
+async def _edit(q, text, kb=None, html=False):
+    try:
+        await q.message.edit_text(text, reply_markup=kb,
+                                  parse_mode="HTML" if html else None)
+    except Exception as e:
+        if "not modified" not in str(e).lower():
+            raise
+
+
+def _back_kb(data):
+    return InlineKeyboardMarkup([[InlineKeyboardButton("رجوع", callback_data=data)]])
+
+
+async def _panel_text(db):
+    users = db.state["users"]
+    pro = sum(1 for u in users.values() if db.pro_active(u))
+    return "لوحة التحكم\n%d مستخدم | %d Pro" % (len(users), pro)
+
+
 async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """u:* and o:* — control-card and panel callbacks."""
+    """u:* and o:* — control-card and panel callbacks. All navigation edits in place."""
     db = _db(ctx)
     runner = ctx.bot_data["runner"]
     q = update.callback_query
@@ -239,22 +258,45 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("u:"):
         t_uid = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
         tu = db.user(t_uid)
-        if act in ("pro", "prolang", "produr", "revoke", "block", "unblock", "files", "card"):
-            if act == "pro":
+
+        async def show_card():
+            kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("Pro", callback_data="u:pro:%d" % t_uid),
+                InlineKeyboardButton("حظر/فك", callback_data="u:%s:%d" % (
+                    "unblock" if tu.get("blocked") else "block", t_uid)),
+                InlineKeyboardButton("ملفاته", callback_data="u:files:%d" % t_uid)],
+                [InlineKeyboardButton("إلغاء Pro", callback_data="u:revoke:%d" % t_uid)]])
+            await _edit(q,
+                "الاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>\nالخطة: %s\n%d ملف | %d دعوة"
+                % (tu["name"], tu.get("username") or "—", t_uid,
+                   util.fmt_plan(db, tu), len(tu.get("files", [])), tu.get("refs", 0)),
+                kb, html=True)
+
+        if act in ("pro", "prolang", "produr", "revoke", "block", "unblock", "files",
+                   "card", "back"):
+            if act == "card" and tu:
+                await show_card()
+            elif act == "back" and tu:
+                await show_card()
+            elif act == "pro":
                 kb = InlineKeyboardMarkup([[
                     InlineKeyboardButton("بايثون", callback_data="u:prolang:%d:python" % t_uid),
-                    InlineKeyboardButton("PHP", callback_data="u:prolang:%d:php" % t_uid)]])
-                await q.message.reply_text("Pro لأنهي لغة؟", reply_markup=kb)
+                    InlineKeyboardButton("PHP", callback_data="u:prolang:%d:php" % t_uid)],
+                    [InlineKeyboardButton("رجوع", callback_data="u:back:%d" % t_uid)]])
+                await _edit(q, "Pro لأنهي لغة؟", kb)
             elif act == "prolang":
-                await q.message.reply_text("المدة؟",
-                                           reply_markup=_dur_kb("u:produr", t_uid, parts[3]))
+                btns = [InlineKeyboardButton(lbl, callback_data="u:produr:%d:%s:%d" % (t_uid, parts[3], d))
+                        for d, lbl in DAYS]
+                kb = InlineKeyboardMarkup([btns[:4], btns[4:],
+                    [InlineKeyboardButton("رجوع", callback_data="u:back:%d" % t_uid)]])
+                await _edit(q, "المدة؟", kb)
             elif act == "produr":
                 if await _grant(ctx.bot, db, t_uid, parts[3], int(parts[4])):
-                    await q.message.reply_text("اتفعّل.")
+                    await show_card()
             elif act == "revoke" and tu:
                 tu["plan"], tu["pro_until"], tu["pro_lang"] = "free", 0, None
                 db.mark()
-                await q.message.reply_text("Pro اتلغى لـ %d" % t_uid)
+                await show_card()
             elif act in ("block", "unblock") and tu:
                 tu["blocked"] = (act == "block")
                 if tu["blocked"]:
@@ -262,26 +304,14 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     for m in tu.get("files", []):
                         m["running"] = False
                 db.mark()
-                await q.message.reply_text("%s %s" % (tu["name"],
-                                           "اتحظر" if tu["blocked"] else "اتفك حظره"))
+                await show_card()
             elif act == "files" and tu:
                 files = "\n".join("• %s (%s%s)" % (
                     f["name"], f["lang"],
                     " - شغال" if runner.is_running(t_uid, f["name"]) else "")
                     for f in tu.get("files", [])) or "مفيش ملفات"
-                await q.message.reply_text("ملفات %s:\n%s" % (tu["name"], files))
-            elif act == "card" and tu:
-                kb = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("Pro", callback_data="u:pro:%d" % t_uid),
-                    InlineKeyboardButton("حظر/فك", callback_data="u:%s:%d" % (
-                        "unblock" if tu.get("blocked") else "block", t_uid)),
-                    InlineKeyboardButton("ملفاته", callback_data="u:files:%d" % t_uid)],
-                    [InlineKeyboardButton("إلغاء Pro", callback_data="u:revoke:%d" % t_uid)]])
-                await q.message.reply_text(
-                    "الاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>\nالخطة: %s\n%d ملف | %d دعوة"
-                    % (tu["name"], tu.get("username") or "—", t_uid,
-                       util.fmt_plan(db, tu), len(tu.get("files", [])), tu.get("refs", 0)),
-                    parse_mode="HTML", reply_markup=kb)
+                await _edit(q, "ملفات %s:\n%s" % (tu["name"], files),
+                            _back_kb("u:back:%d" % t_uid))
         return
 
     # --- o:* panel ops ---
@@ -292,18 +322,22 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text("دي للمالك بس.")
         return
 
-    if act == "stats":
+    if act == "back":
+        await _edit(q, await _panel_text(db), panel_kb(db))
+    elif act == "stats":
         users = db.state["users"]
         today = int(time.time()) - 86400
         new_today = sum(1 for x in users.values() if x.get("joined", 0) > today)
         files = sum(len(x.get("files", [])) for x in users.values())
         pro = sum(1 for x in users.values() if db.pro_active(x))
         refs = sum(x.get("refs", 0) for x in users.values())
-        await q.message.reply_text(
+        await _edit(q,
             "الإحصائيات:\nالمستخدمون: %d (+%d النهاردة)\nPro: %d\n"
             "بوتات شغالة دلوقتي: %d\nإجمالي الملفات: %d\nدعوات: %d"
-            % (len(users), new_today, pro, runner.running_count(), files, refs))
+            % (len(users), new_today, pro, runner.running_count(), files, refs),
+            _back_kb("o:back"))
     elif act == "users":
+        users = db.state["users"]
         rows = []
         recent = sorted(users.items(), key=lambda kv: kv[1].get("joined", 0), reverse=True)[:15]
         for k, x in recent:
@@ -311,58 +345,73 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 "%s%s (@%s)" % ("Pro: " if db.pro_active(x) else "", x["name"][:20],
                                 x.get("username") or "—"),
                 callback_data="u:card:%s" % k)])
-        await q.message.reply_text("آخر المستخدمين:",
-                                   reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+        rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+        await _edit(q, "آخر المستخدمين:", InlineKeyboardMarkup(rows))
     elif act == "bc":
         ctx.user_data["await"] = "broadcast"
-        await q.message.reply_text("ابعت الرسالة اللي عايز توصل لكل المستخدمين:")
+        await _edit(q, "ابعت الرسالة اللي عايز توصل لكل المستخدمين:", _back_kb("o:back"))
     elif act == "prouser":
         ctx.user_data["await"] = "pro_user"
-        await q.message.reply_text("ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له Pro:")
+        await _edit(q, "ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له Pro:",
+                    _back_kb("o:back"))
     elif act == "ch":
         rows = [[InlineKeyboardButton("حذف %s" % (e.get("title") if isinstance(e, dict) else e),
                                       callback_data="o:chdel:%d" % i)]
                 for i, e in enumerate(s["forced_channels"])]
         rows.append([InlineKeyboardButton("إضافة قناة أو جروب", callback_data="o:chadd")])
-        await q.message.reply_text("قنوات الاشتراك الإجباري (%d):" % len(s["forced_channels"]),
-                                   reply_markup=InlineKeyboardMarkup(rows))
+        rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+        await _edit(q, "قنوات الاشتراك الإجباري (%d):" % len(s["forced_channels"]),
+                    InlineKeyboardMarkup(rows))
     elif act == "chadd":
         ctx.user_data["await"] = "add_channel"
-        await q.message.reply_text(
-            "ابعت لينك القناة أو الجروب (مثال https://t.me/mychannel).\n"
-            "شرط: البوت يكون أدمن فيها عشان يقدر يتأكد من الاشتراك.")
+        await _edit(q, "ابعت لينك القناة أو الجروب (مثال https://t.me/mychannel).\n"
+                       "شرط: البوت يكون أدمن فيها عشان يقدر يتأكد من الاشتراك.",
+                    _back_kb("o:back"))
     elif act == "chdel":
         try:
             s["forced_channels"].pop(int(parts[2]))
             db.mark()
         except (ValueError, IndexError):
             pass
-        await q.message.reply_text("اتشالت.")
+        rows = [[InlineKeyboardButton("حذف %s" % (e.get("title") if isinstance(e, dict) else e),
+                                      callback_data="o:chdel:%d" % i)]
+                for i, e in enumerate(s["forced_channels"])]
+        rows.append([InlineKeyboardButton("إضافة قناة أو جروب", callback_data="o:chadd")])
+        rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+        await _edit(q, "قنوات الاشتراك الإجباري (%d):" % len(s["forced_channels"]),
+                    InlineKeyboardMarkup(rows))
     elif act == "rename":
         ctx.user_data["await"] = "rename"
-        await q.message.reply_text("ابعت الاسم الجديد للبوت:")
+        await _edit(q, "ابعت الاسم الجديد للبوت:", _back_kb("o:back"))
     elif act == "welcome":
         ctx.user_data["await"] = "welcome"
-        await q.message.reply_text(
-            "رسالة الترحيب الحالية:\n%s\n\nابعت الجديدة ({name} = الاسم، {id} = الرقم):"
-            % s["welcome"])
+        await _edit(q,
+            "رسالة الترحيب الحالية:\n%s\n\nابعت الجديدة ({name} = الاسم، {id} = الرقم،"
+            " {plan} = الخطة، {points} = النقاط):" % s["welcome"],
+            _back_kb("o:back"))
     elif data == "o:gift":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("الهدية: %s" % ("شغالة" if s["gift_enabled"] else "متوقفة"),
                                   callback_data="o:gift:tog"),
              InlineKeyboardButton("القيمة: %s نقطة" % s["gift_amount"],
-                                  callback_data="o:gift:amt")]])
-        await q.message.reply_text("إعدادات الهدية اليومية (نقاط):", reply_markup=kb)
+                                  callback_data="o:gift:amt")],
+            [InlineKeyboardButton("رجوع", callback_data="o:back")]])
+        await _edit(q, "إعدادات الهدية اليومية (نقاط):", kb)
     elif data.startswith("o:gift:"):
         sub = parts[2]
         if sub == "tog":
             s["gift_enabled"] = not s["gift_enabled"]
+            db.mark()
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("الهدية: %s" % ("شغالة" if s["gift_enabled"] else "متوقفة"),
+                                      callback_data="o:gift:tog"),
+                 InlineKeyboardButton("القيمة: %s نقطة" % s["gift_amount"],
+                                      callback_data="o:gift:amt")],
+                [InlineKeyboardButton("رجوع", callback_data="o:back")]])
+            await _edit(q, "إعدادات الهدية اليومية (نقاط):", kb)
         elif sub == "amt":
             ctx.user_data["await"] = "gift_amount"
-            await q.message.reply_text("ابعت القيمة (رقم):")
-            return
-        db.mark()
-        await q.message.reply_text("اتحدّثت.")
+            await _edit(q, "ابعت القيمة (رقم):", _back_kb("o:back"))
     elif act == "admins":
         rows = []
         for a in db.state["admins"]:
@@ -370,27 +419,33 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             rows.append([InlineKeyboardButton("حذف %s" % (au["name"] if au else a),
                                               callback_data="o:adm:del:%d" % a)])
         rows.append([InlineKeyboardButton("إضافة مشرف", callback_data="o:adm:add")])
-        await q.message.reply_text("المشرفون (%d):" % len(db.state["admins"]),
-                                   reply_markup=InlineKeyboardMarkup(rows))
+        rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+        await _edit(q, "المشرفون (%d):" % len(db.state["admins"]),
+                    InlineKeyboardMarkup(rows))
     elif act == "adm":
         if parts[2] == "add":
             ctx.user_data["await"] = "add_admin"
-            await q.message.reply_text("ابعت يوزر المشرف الجديد (بالـ @) أو رقمه:")
+            await _edit(q, "ابعت يوزر المشرف الجديد (بالـ @) أو رقمه:", _back_kb("o:back"))
         elif parts[2] == "del":
             try:
                 db.state["admins"].remove(int(parts[3]))
                 db.mark()
             except (ValueError, IndexError):
                 pass
-            await q.message.reply_text("اتشال من المشرفين.")
+            rows = []
+            for a in db.state["admins"]:
+                au = db.user(a)
+                rows.append([InlineKeyboardButton("حذف %s" % (au["name"] if au else a),
+                                                  callback_data="o:adm:del:%d" % a)])
+            rows.append([InlineKeyboardButton("إضافة مشرف", callback_data="o:adm:add")])
+            rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+            await _edit(q, "المشرفون (%d):" % len(db.state["admins"]),
+                        InlineKeyboardMarkup(rows))
     elif act == "notify":
         s["join_notify"] = not s["join_notify"]
         db.mark()
-        await q.message.reply_text("إشعارات الانضمام: %s"
-                                   % ("شغالة" if s["join_notify"] else "متوقفة"))
+        await _edit(q, await _panel_text(db), panel_kb(db))
     elif act == "maint":
         s["maintenance"] = not s["maintenance"]
         db.mark()
-        await q.message.reply_text("وضع الصيانة: %s"
-                                   % ("شغال (المستخدمين مش هيقدروا يرفعوا)" if s["maintenance"]
-                                      else "متوقف"))
+        await _edit(q, await _panel_text(db), panel_kb(db))
