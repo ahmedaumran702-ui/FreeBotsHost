@@ -134,6 +134,14 @@ async def post_init(app: Application):
 
 
 async def post_shutdown(app: Application):
+    runner: Runner = app.bot_data["runner"]
+    for p in list(runner.procs.values()):
+        if p.proc and p.proc.returncode is None:
+            p.stopping = True
+            try:
+                open(runner.flag_path(p.uid, p.file), "w").close()
+            except OSError:
+                pass
     await app.bot_data["db"].save(force=True)
 
 
