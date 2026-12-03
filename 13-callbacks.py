@@ -108,6 +108,13 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     # --- user file buttons ---
+    if (db.state["settings"].get("maintenance")
+            and not db.is_admin(uid)):
+        await q.message.reply_text(
+            db.state["settings"].get("maintenance_text")
+            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+        return
+
     if data.startswith("f:") and u:
         act, _, idx_s = data[2:].partition(":")
         if act == "back":
@@ -223,7 +230,12 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("التواصل مع المطور",
                                  url="https://t.me/AhmedWaelOmran01")]])
         await q.message.reply_text(
-            "للاشتراك في Pro %s كلم المطور مباشرة وهو هيفعّلهولك:"
+            "اشتراك Pro %s - اللي بتاخده فعلياً:\n\n"
+            "• ملفات بلا حدود بدل 3 ملفات في الخطة المجانية\n"
+            "• حجم الملف حتى 20 ميجا بدل 1 ميجا\n"
+            "• مساحة أكبر لبوتاتك على السيرفر\n"
+            "• تقدر تجدد أو توقف وقت ما تحب\n\n"
+            "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:"
             % config.LANG_LABEL.get(lang, ""), reply_markup=kb)
         return
 
@@ -350,7 +362,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s = db.state["settings"]
     owner_only = {"ch", "chadd", "chdel", "rename", "welcome", "gift", "gift:tog",
                   "gift:type", "admins", "adm:add", "adm:del", "notify", "maint",
-                  "blocked", "search", "autorestart"}
+                  "blocked", "search", "autorestart", "mainttext"}
     if act in owner_only and not db.is_owner(uid):
         await q.message.reply_text("دي للمالك بس.")
         return
@@ -505,3 +517,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         s["maintenance"] = not s["maintenance"]
         db.mark()
         await _edit(q, await _panel_text(db), panel_kb(db))
+    elif act == "mainttext":
+        ctx.user_data["await"] = "maint_text"
+        await _edit(q, "ابعت نص رسالة الصيانة الجديدة:",
+                    _back_kb("o:back"))
