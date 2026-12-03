@@ -16,7 +16,8 @@ FREE_MAX_FILES = 3
 FREE_MAX_SIZE = 1 * 1024 * 1024        # 1 MB per file
 PRO_MAX_FILES = 500
 PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
-MAX_RUNNING = 12                        # concurrent user bots on the free instance
+MAX_RUNNING = 10                        # concurrent user bots on the free instance
+MEM_GUARD_MB = 380                      # refuse new bots when user processes use more than this
 
 SITE_FREE_MAX = 1
 SITE_PRO_MAX = 5
