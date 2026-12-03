@@ -18,5 +18,10 @@ PRO_MAX_FILES = 500
 PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
 MAX_RUNNING = 12                        # concurrent user bots on the free instance
 
+SITE_FREE_MAX = 1
+SITE_PRO_MAX = 5
+SITE_FREE_BYTES = 3 * 1024 * 1024
+SITE_PRO_BYTES = 20 * 1024 * 1024
+
 LANGS = {"py": "python", "php": "php"}
 LANG_LABEL = {"python": "بايثون", "php": "PHP"}
