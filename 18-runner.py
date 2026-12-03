@@ -47,6 +47,7 @@ class Proc:
 
 class Runner:
     def __init__(self, notify):
+        self.auto_restart = True
         self.procs = {}             # "uid|file" -> Proc
         self.notify = notify        # async func(uid, text)
         self.on_exit = None         # async func(uid, fname, code, still_running)
@@ -74,6 +75,25 @@ class Runner:
     def log_path(self, uid, fname):
         safe = fname.replace("/", "_").replace("\\", "_")
         return os.path.join(config.USERS_DIR, str(uid), "run_%s.log" % safe)
+
+    def proc_mem_mb(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
+        if not p or not p.proc or p.proc.returncode is not None:
+            return 0.0
+        pids = [p.proc.pid]
+        try:
+            with open("/proc/%d/task/%d/children" % (p.proc.pid, p.proc.pid)) as f:
+                pids += [int(x) for x in f.read().split()]
+        except (OSError, ValueError):
+            pass
+        pages = 0
+        for pid in pids:
+            try:
+                with open("/proc/%d/statm" % pid) as f:
+                    pages += int(f.read().split()[1])
+            except (OSError, ValueError, IndexError):
+                pass
+        return round(pages * 4096 / 1048576, 1)
 
     def flag_path(self, uid, fname):
         return os.path.join(config.USERS_DIR, str(uid),
@@ -214,6 +234,11 @@ class Runner:
             if self.on_exit:
                 await self.on_exit(p.uid, p.file, code, False)
             await self.notify(p.uid, "الملف %s خلّص شغله واتقفل." % p.file)
+            return
+        if not self.auto_restart:
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s وقع (كود %s). إعادة التشغيل التلقائي متوقفة - فعّلها من لوحة التحكم." % (p.file, code))
             return
         now = time.time()
         p.restarts = [t for t in p.restarts if now - t < 3600]
