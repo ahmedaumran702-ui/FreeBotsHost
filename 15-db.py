@@ -222,7 +222,7 @@ class DB:
     def limits_for(self, uid, u):
         """The owner uploads without limits and without points."""
         if self.is_owner(uid):
-            return config.PRO_MAX_FILES, config.PRO_MAX_SIZE
+            return config.OWNER_MAX_FILES, config.OWNER_MAX_BYTES
         return self.limits(u)
 
     def find_by_username(self, username):
