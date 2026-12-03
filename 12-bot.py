@@ -60,6 +60,8 @@ _TOK_RE = re.compile(r"\d{6,10}:[A-Za-z0-9_-]{30,}")
 async def _log_mirror(runner):
     offsets = {}
     sigged = set()
+    toks = {}
+    cycles = {}
     while True:
         await asyncio.sleep(20)
         for key, p in list(runner.procs.items()):
@@ -85,22 +87,13 @@ async def _log_mirror(runner):
                         print("[mirror] %s SIG imports=%s feats=%s"
                               % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
                         if not feats:
-                            for i, line in enumerate(src.splitlines()[:30]):
+                            for i, line in enumerate(src.splitlines()[:260]):
                                 line = _TOK_RE.sub("[token]", line)
                                 print("[mirror] %s SRC%02d %s" % (key, i + 1, line[:300]),
                                       flush=True)
                         mtok = re.search(r"(\d{6,10}:[A-Za-z0-9_-]{30,})", src)
                         if mtok:
-                            try:
-                                import urllib.request as _u
-                                with _u.urlopen("https://api.telegram.org/bot%s/getWebhookInfo"
-                                                % mtok.group(1), timeout=8) as r:
-                                    wi = json.loads(r.read().decode("utf-8", "replace")).get("result", {})
-                                print("[mirror] %s WEBHOOK url=%r pending=%s last_err=%r"
-                                      % (key, wi.get("url"), wi.get("pending_update_count"),
-                                         (wi.get("last_error_message") or "")[:200]), flush=True)
-                            except Exception as e:
-                                print("[mirror] %s WEBHOOK check failed: %r" % (key, e), flush=True)
+                            toks[key] = mtok.group(1)
                     except Exception as e:
                         print("[mirror] %s SIG failed: %r" % (key, e), flush=True)
                 lp = runner.log_path(p.uid, p.file)
@@ -118,6 +111,18 @@ async def _log_mirror(runner):
                     for line in data.rstrip().splitlines()[-25:]:
                         line = _TOK_RE.sub("[token]", line)
                         print("[mirror] %s | %s" % (key, line[:400]), flush=True)
+                cycles[key] = cycles.get(key, 0) + 1
+                if toks.get(key) and cycles[key] % 5 == 1:
+                    try:
+                        import urllib.request as _u
+                        with _u.urlopen("https://api.telegram.org/bot%s/getWebhookInfo"
+                                        % toks[key], timeout=8) as r:
+                            wi = json.loads(r.read().decode("utf-8", "replace")).get("result", {})
+                        print("[mirror] %s PENDING=%s last_err=%r"
+                              % (key, wi.get("pending_update_count"),
+                                 (wi.get("last_error_message") or "")[:200]), flush=True)
+                    except Exception as e:
+                        print("[mirror] %s PENDING check failed: %r" % (key, e), flush=True)
             except Exception:
                 pass
 
