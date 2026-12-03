@@ -12,7 +12,7 @@ DATA_DIR = "/tmp/hostbot"
 RUN_DIR = os.path.join(DATA_DIR, "run")
 USERS_DIR = os.path.join(DATA_DIR, "users")
 
-FREE_MAX_FILES = 10
+FREE_MAX_FILES = 3
 FREE_MAX_SIZE = 1 * 1024 * 1024        # 1 MB per file
 PRO_MAX_FILES = 500
 PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
