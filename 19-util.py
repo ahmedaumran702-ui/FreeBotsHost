@@ -13,6 +13,7 @@ BTN_INVITE = "رابط الدعوة"
 BTN_ACCOUNT = "حسابي"
 BTN_PANEL = "لوحة التحكم"
 BTN_TIPS = "نصائح"
+BTN_SITES = "مواقعي"
 BTN_BACK = "رجوع"
 
 
@@ -25,8 +26,8 @@ def main_menu(admin=False):
     rows = [
         [BTN_UPLOAD, BTN_FILES],
         [BTN_ACCOUNT, BTN_INVITE],
-        [BTN_PRO, BTN_GIFT],
-        [BTN_TIPS],
+        [BTN_SITES, BTN_PRO],
+        [BTN_GIFT, BTN_TIPS],
     ]
     if admin:
         rows.append([BTN_PANEL])
