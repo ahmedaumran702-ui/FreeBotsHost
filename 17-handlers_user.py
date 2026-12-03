@@ -18,6 +18,17 @@ def _runner(ctx):
     return ctx.bot_data["runner"]
 
 
+ABOUT_TEXT = ("\U0001f916 \u0628\u0648\u062a \u0627\u0633\u062a\u0636\u0627\u0641\u0629 \u0628\u0648\u062a\u0627\u062a \u0645\u062c\u0627\u0646\u064a.\n"
+              "\u0627\u0631\u0641\u0639 \u0645\u0644\u0641\u0627\u062a \u0628\u0627\u064a\u062b\u0648\u0646 \u0623\u0648 PHP \u0648\u0647\u062a\u0634\u062a\u063a\u0644 \u0639\u0644\u0649 \u0637\u0648\u0644.\n"
+              "\u0627\u0644\u062e\u0637\u0629 \u0627\u0644\u0645\u062c\u0627\u0646\u064a\u0629: 10 \u0645\u0644\u0641\u0627\u062a\u060c \u0643\u0644 \u0645\u0644\u0641 \u062d\u062a\u0649 1 \u0645\u064a\u062c\u0627.\n"
+              "Pro: \u0645\u0644\u0641\u0627\u062a \u0628\u0644\u0627 \u062d\u062f\u0648\u062f.\n"
+              "\u0644\u0644\u0645\u0633\u0627\u0639\u062f\u0629 \u0643\u0644\u0645 \u0635\u0627\u062d\u0628 \u0627\u0644\u0628\u0648\u062a.")
+
+
+async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(ABOUT_TEXT)
+
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db = _db(ctx)
     uid = update.effective_user.id
@@ -42,7 +53,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     welcome = db.state["settings"]["welcome"].format(
         name=update.effective_user.first_name or "", id=uid)
-    await update.message.reply_text(welcome, reply_markup=util.main_menu(db.is_admin(uid)))
+    plan = "Pro \u2728" if db.pro_active(u) else "\u0645\u062c\u0627\u0646\u064a\u0629"
+    await update.message.reply_text(
+        welcome + "\n\n\U0001f4cb \u062e\u0637\u062a\u0643 \u0627\u0644\u062d\u0627\u0644\u064a\u0629: " + plan,
+        reply_markup=util.main_menu(db.is_admin(uid), bool(u.get("files"))))
     if is_new and db.state["settings"].get("join_notify"):
         await new_user_card(ctx.bot, db, uid, u, ref_by)
     if is_new and ref_by:
@@ -200,11 +214,11 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _gift(update, db, u)
     elif text == util.BTN_PRO:
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🐍 Pro بايثون", callback_data="pro:req:python"),
-            InlineKeyboardButton("🐘 Pro PHP", callback_data="pro:req:php")]])
+            InlineKeyboardButton("🐍 Pro بايثون", callback_data="pro:lang:python"),
+            InlineKeyboardButton("🐘 Pro PHP", callback_data="pro:lang:php")]])
         await update.message.reply_text(
-            "⭐ Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها، "
-            "وطلبك هيروح لصاحب البوت للموافقة:", reply_markup=kb)
+            "⭐ Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها:",
+            reply_markup=kb)
 
 
 async def _files_menu(update, u):
