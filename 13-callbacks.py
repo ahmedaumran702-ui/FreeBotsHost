@@ -39,6 +39,25 @@ async def _grant(bot, db, uid, lang, days):
     return True
 
 
+async def _grant_site(bot, db, uid, days):
+    """Website-hosting subscription, separate from the bot subscription."""
+    u = db.user(uid)
+    if not u:
+        return False
+    u["site_plan"] = "pro"
+    u["site_until"] = 10**10 if days == 0 else int(time.time()) + days * 86400
+    u["site_warned"] = False
+    db.mark()
+    label = "دائم" if days == 0 else dict(DAYS).get(days, "%d يوم" % days)
+    try:
+        await bot.send_message(
+            uid, "مبروك! اتفعّل اشتراك استضافة المواقع لمدة %s.\n"
+                 "دلوقتي تقدر ترفع 5 مواقع، وحجم الموقع حتى 20 ميجا." % label)
+    except Exception:
+        pass
+    return True
+
+
 def _dur_kb(prefix, uid, lang):
     btns = [InlineKeyboardButton(lbl, callback_data="%s:%d:%s:%d" % (prefix, uid, lang, d))
             for d, lbl in DAYS]
@@ -279,6 +298,36 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text("اتلغى الحذف.")
             return
 
+    # --- pro: two separate subscriptions ---
+    if data == "pro:bots" and u:
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("بايثون", callback_data="pro:lang:python"),
+            InlineKeyboardButton("PHP", callback_data="pro:lang:php")]])
+        await q.message.reply_text(
+            "اشتراك البوتات: ملفات بلا حدود وحجم الملف حتى 20 ميجا.\n"
+            "اختار لغة بوتاتك:", reply_markup=kb)
+        return
+
+    if data == "pro:site" and u:
+        if db.site_active(u):
+            left = max(0, int((u["site_until"] - time.time()) // 86400))
+            await q.message.reply_text(
+                "اشتراك استضافة المواقع شغال عندك، باقي %d يوم.\n"
+                "تقدر ترفع 5 مواقع وحجم الموقع حتى 20 ميجا." % left)
+            return
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("التواصل مع المطور",
+                                 url="https://t.me/AhmedWaelOmran01")]])
+        await q.message.reply_text(
+            "اشتراك استضافة المواقع:\n\n"
+            "• 5 مواقع بدل موقع واحد في الخطة المجانية\n"
+            "• حجم الموقع حتى 20 ميجا بدل 3 ميجا\n"
+            "• رابط مباشر لكل موقع، ودعم PHP\n"
+            "• مدة وتاريخ انتهاء مستقلين عن اشتراك البوتات\n\n"
+            "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:",
+            reply_markup=kb)
+        return
+
     # --- pro: user picks a language, gets the developer's contact ---
     if data.startswith("pro:lang:") and u:
         lang = data.split(":")[-1]
@@ -289,15 +338,11 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("التواصل مع المطور",
                                  url="https://t.me/AhmedWaelOmran01")]])
         await q.message.reply_text(
-            "اشتراك Pro %s - اللي بتاخده فعلياً:\n\n"
-            "للبوتات:\n"
+            "اشتراك البوتات %s - اللي بتاخده فعلياً:\n\n"
             "• ملفات بلا حدود بدل 3 ملفات في الخطة المجانية\n"
             "• حجم الملف حتى 20 ميجا بدل 1 ميجا\n"
-            "• مساحة أكبر لبوتاتك على السيرفر\n\n"
-            "للمواقع:\n"
-            "• 5 مواقع بدل موقع واحد في الخطة المجانية\n"
-            "• حجم الموقع حتى 20 ميجا بدل 3 ميجا\n"
-            "• رابط مباشر لكل موقع، ودعم PHP\n\n"
+            "• مساحة أكبر لبوتاتك على السيرفر\n"
+            "• اشتراك مستقل بتاريخ انتهاء لوحده، غير اشتراك المواقع\n\n"
             "• تقدر تجدد أو توقف وقت ما تحب\n\n"
             "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:"
             % config.LANG_LABEL.get(lang, ""), reply_markup=kb)
@@ -394,20 +439,25 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         tu = db.user(t_uid)
 
         async def show_card():
-            kb = InlineKeyboardMarkup([[
-                InlineKeyboardButton("Pro", callback_data="u:pro:%d" % t_uid),
-                InlineKeyboardButton("حظر/فك", callback_data="u:%s:%d" % (
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("Pro بوتات", callback_data="u:pro:%d" % t_uid),
+                 InlineKeyboardButton("Pro مواقع", callback_data="u:spro:%d" % t_uid)],
+                [InlineKeyboardButton("إلغاء Pro بوتات", callback_data="u:revoke:%d" % t_uid),
+                 InlineKeyboardButton("إلغاء Pro مواقع", callback_data="u:srevoke:%d" % t_uid)],
+                [InlineKeyboardButton("حظر/فك", callback_data="u:%s:%d" % (
                     "unblock" if tu.get("blocked") else "block", t_uid)),
-                InlineKeyboardButton("ملفاته", callback_data="u:files:%d" % t_uid)],
-                [InlineKeyboardButton("إلغاء Pro", callback_data="u:revoke:%d" % t_uid)]])
+                 InlineKeyboardButton("ملفاته", callback_data="u:files:%d" % t_uid)]])
             await _edit(q,
-                "الاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>\nالخطة: %s\n%d ملف | %d دعوة"
+                "الاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>\n"
+                "اشتراك البوتات: %s\nاشتراك المواقع: %s\n%d ملف | %d موقع | %d دعوة"
                 % (tu["name"], tu.get("username") or "—", t_uid,
-                   util.fmt_plan(db, tu), len(tu.get("files", [])), tu.get("refs", 0)),
+                   util.fmt_plan(db, tu), util.fmt_site_plan(db, tu),
+                   len(tu.get("files", [])), len(tu.get("sites", [])),
+                   tu.get("refs", 0)),
                 kb, html=True)
 
-        if act in ("pro", "prolang", "produr", "revoke", "block", "unblock", "files",
-                   "card", "back"):
+        if act in ("pro", "prolang", "produr", "revoke", "spro", "sprodur",
+                   "srevoke", "block", "unblock", "files", "card", "back"):
             if act == "card" and tu:
                 await show_card()
             elif act == "back" and tu:
@@ -427,6 +477,19 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             elif act == "produr":
                 if await _grant(ctx.bot, db, t_uid, parts[3], int(parts[4])):
                     await show_card()
+            elif act == "spro":
+                btns = [InlineKeyboardButton(lbl, callback_data="u:sprodur:%d:%d" % (t_uid, d))
+                        for d, lbl in DAYS]
+                kb = InlineKeyboardMarkup([btns[:4], btns[4:],
+                    [InlineKeyboardButton("رجوع", callback_data="u:back:%d" % t_uid)]])
+                await _edit(q, "مدة اشتراك استضافة المواقع؟", kb)
+            elif act == "sprodur":
+                if await _grant_site(ctx.bot, db, t_uid, int(parts[3])):
+                    await show_card()
+            elif act == "srevoke" and tu:
+                tu["site_plan"], tu["site_until"] = "free", 0
+                db.mark()
+                await show_card()
             elif act == "revoke" and tu:
                 tu["plan"], tu["pro_until"], tu["pro_lang"] = "free", 0, None
                 db.mark()
@@ -512,6 +575,10 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["await"] = "pro_user"
         await _edit(q, "ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له Pro:",
                     _back_kb("o:back"))
+    elif act == "prousersite":
+        ctx.user_data["await"] = "pro_user_site"
+        await _edit(q, "ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له "
+                       "اشتراك استضافة المواقع:", _back_kb("o:back"))
     elif act == "ch":
         rows = [[InlineKeyboardButton("حذف %s" % (e.get("title") if isinstance(e, dict) else e),
                                       callback_data="o:chdel:%d" % i)]
