@@ -124,6 +124,9 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u["running"] = ok2
         db.mark()
         await msg.edit_text("✅ الملف سليم. %s (الملف الرئيسي: %s)" % (msg2, fname))
+        await update.message.reply_text(
+            "دلوقتي تقدر تتحكم في التشغيل من القايمة 👇",
+            reply_markup=util.main_menu(db.is_admin(uid), True))
     else:
         await msg.edit_text("✅ الملف اترفع. عشان تشغّله خليه الرئيسي من 📁 ملفاتي.")
 
@@ -157,7 +160,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = db.user(uid)
     if not u or u.get("blocked"):
         return
-    text = (update.message.text or "").strip()
+    text = (update.message.text or "").strip().replace("\ufe0f", "")
 
     if text == util.BTN_UPLOAD:
         await update.message.reply_text(
