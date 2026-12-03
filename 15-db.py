@@ -91,6 +91,9 @@ class DB:
             was_running = u.pop("running", False)
             u.pop("pro_req", None)
             u.setdefault("points", START_POINTS)
+            u.setdefault("site_plan", "free")
+            u.setdefault("site_until", 0)
+            u.setdefault("site_warned", False)
             for m in u.get("files", []):
                 m.setdefault("running", False)
                 m.setdefault("token", None)
@@ -177,6 +180,7 @@ class DB:
             u = {
                 "name": name or "", "username": username or "",
                 "plan": "free", "pro_lang": None, "pro_until": 0,
+                "site_plan": "free", "site_until": 0, "site_warned": False,
                 "blocked": False, "refs": 0, "ref_by": ref_by,
                 "joined": int(time.time()), "last_gift": 0,
                 "points": START_POINTS,
@@ -199,7 +203,13 @@ class DB:
         return self.is_owner(uid) or uid in self.state.get("admins", [])
 
     def pro_active(self, u):
+        """Bot subscription (Python/PHP hosting)."""
         return u.get("plan") == "pro" and u.get("pro_until", 0) > time.time()
+
+    def site_active(self, u):
+        """Website-hosting subscription."""
+        return (u.get("site_plan") == "pro"
+                and u.get("site_until", 0) > time.time())
 
     def limits(self, u):
         if self.pro_active(u):
