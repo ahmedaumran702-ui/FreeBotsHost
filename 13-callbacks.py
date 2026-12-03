@@ -45,13 +45,13 @@ def _dur_kb(prefix, uid, lang):
 
 async def _show_files(q, db, runner, uid, u):
     if not u["files"]:
-        await q.message.edit_text("مفيش ملفات. ارفع ملف من زرار رفع ملف.")
+        await _edit(q, "مفيش ملفات. ارفع ملف من زرار رفع ملف.")
         return
     max_files, _ = db.limits(u)
-    await q.message.edit_text(
-        "ملفاتك (%d/%s) - دوس على أي ملف للتحكم فيه:"
-        % (len(u["files"]), "∞" if db.pro_active(u) else str(max_files)),
-        reply_markup=util.files_kb(u, runner, uid))
+    await _edit(q,
+                "ملفاتك (%d/%s) - دوس على أي ملف للتحكم فيه:"
+                % (len(u["files"]), "∞" if db.pro_active(u) else str(max_files)),
+                util.files_kb(u, runner, uid))
 
 
 def _file_text(db, runner, uid, meta):
@@ -72,9 +72,8 @@ async def _show_file(q, db, runner, uid, u, idx):
     except IndexError:
         await _show_files(q, db, runner, uid, u)
         return None
-    await q.message.edit_text(
-        _file_text(db, runner, uid, meta),
-        reply_markup=util.file_kb(idx, runner.is_running(uid, meta["name"])))
+    await _edit(q, _file_text(db, runner, uid, meta),
+                util.file_kb(idx, runner.is_running(uid, meta["name"])))
     return meta
 
 
@@ -166,8 +165,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             kb = InlineKeyboardMarkup([[
                 InlineKeyboardButton("حذف نهائي", callback_data="f:delc:%d" % idx),
                 InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)]])
-            await q.message.edit_text("متأكد إنك عايز تمسح %s؟" % meta["name"],
-                                      reply_markup=kb)
+            await _edit(q, "متأكد إنك عايز تمسح %s؟" % meta["name"], kb)
         elif act == "delc":
             if runner.is_running(uid, meta["name"]):
                 await runner.stop(uid, meta["name"])
