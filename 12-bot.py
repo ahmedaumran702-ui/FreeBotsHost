@@ -87,10 +87,10 @@ async def _log_mirror(runner):
                         print("[mirror] %s SIG imports=%s feats=%s"
                               % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
                         if not feats:
-                            seg = src.splitlines()[250:520]
+                            seg = src.splitlines()[520:720]
                             for i, line in enumerate(seg):
                                 line = _TOK_RE.sub("[token]", line)
-                                print("[mirror] %s SRC%03d %s" % (key, i + 251, line[:300]),
+                                print("[mirror] %s SRC%03d %s" % (key, i + 521, line[:300]),
                                       flush=True)
                         mtok = re.search(r"(\d{6,10}:[A-Za-z0-9_-]{30,})", src)
                         if mtok:
