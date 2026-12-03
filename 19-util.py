@@ -21,13 +21,16 @@ MENU_BTNS = [BTN_UPLOAD, BTN_FILES, BTN_RUN, BTN_STOP, BTN_RESTART, BTN_LOGS,
              BTN_PRO, BTN_GIFT, BTN_INVITE, BTN_ACCOUNT]
 
 
-def main_menu(admin=False):
+def main_menu(admin=False, has_files=True):
     rows = [
         [BTN_UPLOAD, BTN_FILES],
-        [BTN_RUN, BTN_STOP, BTN_RESTART],
-        [BTN_LOGS, BTN_ACCOUNT],
-        [BTN_PRO, BTN_GIFT, BTN_INVITE],
     ]
+    if has_files:
+        rows.append([BTN_RUN, BTN_STOP, BTN_RESTART])
+        rows.append([BTN_LOGS, BTN_ACCOUNT])
+    else:
+        rows.append([BTN_ACCOUNT])
+    rows.append([BTN_PRO, BTN_GIFT, BTN_INVITE])
     if admin:
         rows.append([BTN_PANEL])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
