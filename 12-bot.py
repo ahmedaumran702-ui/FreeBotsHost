@@ -2,7 +2,7 @@ import asyncio
 import os
 
 from aiohttp import web
-from telegram import Update
+from telegram import BotCommand, BotCommandScopeChat, Update
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
@@ -14,12 +14,26 @@ from db import DB
 from runner import Runner
 
 
+async def refresh_commands(bot, owner):
+    base = [BotCommand("start", "تشغيل البوت"),
+            BotCommand("about", "عن البوت")]
+    await bot.set_my_commands(base)
+    if owner:
+        try:
+            await bot.set_my_commands(
+                base + [BotCommand("panel", "لوحة التحكم")],
+                scope=BotCommandScopeChat(owner))
+        except Exception as e:
+            print("[bot] owner scope commands failed: %r" % e, flush=True)
+
+
 async def cmd_claim(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db = ctx.bot_data["db"]
     if config.SETUP_SECRET and ctx.args and ctx.args[0] == config.SETUP_SECRET:
         db.state["owner"] = update.effective_user.id
         db.mark()
         await db.save(force=True)
+        await refresh_commands(ctx.bot, update.effective_user.id)
         await update.message.reply_text("✅ إنت دلوقتي مالك البوت.")
         await handlers_owner.show_panel(update.message, db)
     else:
@@ -35,6 +49,7 @@ async def post_init(app: Application):
     runner: Runner = app.bot_data["runner"]
     db.set_bot(app.bot)
     await db.load()
+    await refresh_commands(app.bot, db.state.get("owner"))
 
     webapp = web.Application()
     webapp.router.add_get("/", _health)
@@ -96,6 +111,13 @@ def main():
 
     app.add_handler(CommandHandler("start", handlers_user.cmd_start))
     app.add_handler(CommandHandler("claim", cmd_claim))
+    app.add_handler(CommandHandler("about", handlers_user.cmd_about))
+
+    async def cmd_panel(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        db2 = ctx.bot_data["db"]
+        if db2.is_admin(update.effective_user.id):
+            await handlers_owner.show_panel(update.message, db2)
+    app.add_handler(CommandHandler("panel", cmd_panel))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
                                    handlers_owner.owner_text), group=0)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
