@@ -15,6 +15,7 @@ DEFAULT_WELCOME = (
     "أهلاً بيك يا {name} في بوت الاستضافة.\n"
     "خطتك الحالية: {plan}\n"
     "رصيدك: {points} نقطة\n\n"
+    "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n"
     "من هنا تقدر ترفع ملفات بايثون أو PHP، تفحصها، وتشغّلها وتوقفها في أي وقت من قايمة ملفاتي.\n"
     "كل رفع ناجح بيكلّف 5 نقاط. تقدر تجمّع نقاط من الهدية اليومية ومن دعوة صحابك برابطك الخاص."
 )
@@ -36,7 +37,7 @@ DEFAULTS = {
     "welcome": DEFAULT_WELCOME,
     "forced_channels": [],
     "gift_enabled": True,
-    "gift_amount": 10,           # points per daily gift
+    "gift_amount": 5,            # points per daily gift
     "gift_text": "هدية اليوم: {amount} نقطة اتضافت لرصيدك",
     "join_notify": True,
     "auto_restart": True,
