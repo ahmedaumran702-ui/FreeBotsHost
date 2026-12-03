@@ -59,6 +59,8 @@ def panel_kb(db):
          InlineKeyboardButton("المستخدمون", callback_data="o:users")],
         [InlineKeyboardButton("رسالة جماعية", callback_data="o:bc"),
          InlineKeyboardButton("فعّل Pro باليوزر", callback_data="o:prouser")],
+        [InlineKeyboardButton("فعّل اشتراك مواقع باليوزر",
+                              callback_data="o:prousersite")],
         [InlineKeyboardButton("القنوات الإجبارية", callback_data="o:ch"),
          InlineKeyboardButton("اسم البوت", callback_data="o:rename")],
         [InlineKeyboardButton("رسالة الترحيب", callback_data="o:welcome"),
@@ -216,6 +218,19 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("%s بقى مشرف." % (t_u["name"] if t_u else t_uid))
         else:
             await update.message.reply_text("مش لاقي اليوزر ده. لازم يكون فتح البوت الأول.")
+    elif awaiting == "pro_user_site" and is_owner:
+        t_uid, t_u = (int(text), db.user(int(text))) if text.isdigit() \
+            else db.find_by_username(text)
+        if not t_uid:
+            await update.message.reply_text("مش لاقي اليوزر ده. لازم يكون فتح البوت الأول.")
+            return
+        from callbacks import DAYS as _DAYS
+        btns = [InlineKeyboardButton(lbl, callback_data="u:sprodur:%d:%d" % (t_uid, d))
+                for d, lbl in _DAYS]
+        await update.message.reply_text(
+            "مدة اشتراك استضافة المواقع لـ %s (@%s)؟"
+            % (t_u["name"], t_u.get("username") or "—"),
+            reply_markup=InlineKeyboardMarkup([btns[:4], btns[4:]]))
     elif awaiting == "pro_user":
         t_uid, t_u = (int(text), db.user(int(text))) if text.isdigit() \
             else db.find_by_username(text)
