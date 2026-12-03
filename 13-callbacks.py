@@ -108,7 +108,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text("🚫 للمالك بس.")
             return
         parts = data.split(":")
-        act = parts[1]
+        act = parts[1] if parts[1] != "bc" else "bc:" + parts[2]
         if act == "bc:send":
             text = ctx.user_data.pop("bc_text", None)
             if not text:
