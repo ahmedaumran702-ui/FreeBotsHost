@@ -13,6 +13,13 @@ import handlers_user
 from db import DB
 from runner import Runner
 
+DESC_SHORT = "استضف بوتاتك مجاناً: ارفع ملفات بايثون أو PHP وشغّلها من ملفاتي."
+DESC_LONG = ("بوت استضافة بوتات تليجرام:\n"
+             "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
+             "وراجع سجلاتها من قايمة ملفاتي.\n"
+             "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
+             "اشتراك Pro: ملفات بلا حدود وحجم حتى 20 ميجا.")
+
 
 async def refresh_commands(bot, owner):
     base = [BotCommand("start", "تشغيل البوت"),
@@ -34,10 +41,10 @@ async def cmd_claim(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.mark()
         await db.save(force=True)
         await refresh_commands(ctx.bot, update.effective_user.id)
-        await update.message.reply_text("✅ إنت دلوقتي مالك البوت.")
+        await update.message.reply_text("إنت دلوقتي مالك البوت.")
         await handlers_owner.show_panel(update.message, db)
     else:
-        await update.message.reply_text("❌ الرمز غلط.")
+        await update.message.reply_text("الرمز غلط.")
 
 
 async def _health(request):
@@ -50,6 +57,11 @@ async def post_init(app: Application):
     db.set_bot(app.bot)
     await db.load()
     await refresh_commands(app.bot, db.state.get("owner"))
+    try:
+        await app.bot.set_my_short_description(DESC_SHORT)
+        await app.bot.set_my_description(DESC_LONG)
+    except Exception as e:
+        print("[bot] set description failed: %r" % e, flush=True)
 
     webapp = web.Application()
     webapp.router.add_get("/", _health)
@@ -60,33 +72,62 @@ async def post_init(app: Application):
     await site.start()
     print("[bot] health on port %d" % config.PORT, flush=True)
 
+    async def on_exit(uid, fname, code, still_running):
+        u = db.user(uid)
+        if u:
+            for m in u.get("files", []):
+                if m["name"] == fname:
+                    m["running"] = bool(still_running)
+            db.mark()
+    runner.on_exit = on_exit
+
     async def save_loop():
         while True:
             await asyncio.sleep(20)
             await db.save()
+            import time as _t
+            now = _t.time()
             for k in list(db.state["users"].keys()):
                 runner.truncate_log(int(k))
+                u = db.state["users"].get(k)
+                if u and u.get("plan") == "pro" and u.get("pro_until") and \
+                        u["pro_until"] <= now:
+                    u["plan"] = "free"
+                    u["pro_lang"] = None
+                    db.mark()
+                    try:
+                        await app.bot.send_message(
+                            int(k), "اشتراكك Pro خلص ورجعت للخطة المجانية. "
+                                    "تقدر تجدّد في أي وقت من زرار اشتراك Pro.")
+                    except Exception:
+                        pass
     asyncio.ensure_future(save_loop())
 
     async def resume():
         await asyncio.sleep(5)
+        import util
         for k, u in list(db.state["users"].items()):
-            if u.get("running") and u.get("main") and not u.get("blocked"):
-                uid = int(k)
-                try:
-                    import util
-                    await util.ensure_files(app.bot, uid, u)
-                    path = os.path.join(util.user_dir(uid), u["main"])
-                    ok, _ = await runner.start(uid, path, util.lang_of(u["main"]), u["main"])
+            if u.get("blocked"):
+                continue
+            uid = int(k)
+            wanted = [m for m in u.get("files", []) if m.get("running")]
+            if not wanted:
+                continue
+            try:
+                await util.ensure_files(app.bot, uid, u)
+                for m in wanted:
+                    path = os.path.join(util.user_dir(uid), m["name"])
+                    ok, _ = await runner.start(uid, m["name"], path, m["lang"],
+                                               m.get("token"))
                     if not ok:
-                        u["running"] = False
-                except Exception as e:
-                    print("[resume] %s failed: %r" % (k, e), flush=True)
+                        m["running"] = False
+            except Exception as e:
+                print("[resume] %s failed: %r" % (k, e), flush=True)
         owner = db.state.get("owner")
         if owner:
             try:
-                await app.bot.send_message(owner, "🔁 البوت اشتغل / اتعمله ريستارت. "
-                                           "البوتات اللي كانت شغالة رجعت تشتغل.")
+                await app.bot.send_message(owner, "البوت اشتغل / اتعمله ريستارت. "
+                                           "الملفات اللي كانت شغالة رجعت تشتغل.")
             except Exception:
                 pass
     asyncio.ensure_future(resume())
