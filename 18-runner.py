@@ -105,7 +105,8 @@ class Runner:
                 % (inner, shlex.quote(self.flag_path(uid, fname))))
         cmd = ["sh", "-c", shim]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
-               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
+               "PYTHONPATH": "/app"}
         if token:
             env["BOT_TOKEN"] = token
         proc = await asyncio.create_subprocess_exec(
