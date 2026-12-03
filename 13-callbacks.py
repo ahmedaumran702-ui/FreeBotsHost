@@ -55,7 +55,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text("لسه مش مشترك في الكل 👇", reply_markup=util.join_kb(missing))
         else:
             w = db.state["settings"]["welcome"].format(name=q.from_user.first_name or "", id=uid)
-            await q.message.reply_text("✅ تمام!", reply_markup=util.main_menu(db.is_admin(uid)))
+            await q.message.reply_text("✅ تمام!", reply_markup=util.main_menu(db.is_admin(uid), bool(u.get("files"))))
             await q.message.reply_text(w)
         return
 
@@ -90,31 +90,16 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text("🗑 اتمسح: %s" % meta["name"])
         return
 
-    # --- pro request from user ---
-    if data.startswith("pro:req:") and u:
+    # --- pro: user picks a language, gets the developer's contact ---
+    if data.startswith("pro:lang:") and u:
         lang = data.split(":")[-1]
         if db.pro_active(u) and u.get("pro_lang") == lang:
             await q.message.reply_text("اشتراكك Pro %s شغال أصلاً ✅" % config.LANG_LABEL.get(lang, ""))
             return
-        if u.get("pro_req"):
-            await q.message.reply_text("طلبك قيد المراجعة بالفعل ⏳")
-            return
-        u["pro_req"] = lang
-        db.mark()
-        owner = db.state.get("owner")
-        if owner:
-            kb = InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ موافقة", callback_data="own:ok:%d:%s" % (uid, lang)),
-                InlineKeyboardButton("❌ رفض", callback_data="own:no:%d" % uid)]])
-            try:
-                await ctx.bot.send_message(
-                    owner, "⭐ طلب اشتراك Pro %s\n👤 %s\n📛 @%s\n🆔 <code>%d</code>"
-                    % (config.LANG_LABEL.get(lang, lang), u["name"],
-                       u.get("username") or "—", uid),
-                    parse_mode="HTML", reply_markup=kb)
-            except Exception:
-                pass
-        await q.message.reply_text("✅ طلبك اتبعت لصاحب البوت. هيوصلك الرد هنا.")
+        await q.message.reply_text(
+            "⭐ للاشتراك في Pro %s كلم المطور مباشرة وهو هيفعّلهولك:\n"
+            "👤 @AhmedWaelOmran01\nhttps://t.me/AhmedWaelOmran01"
+            % config.LANG_LABEL.get(lang, ""))
         return
 
     # --- owner: pro request decisions ---
@@ -124,26 +109,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
         parts = data.split(":")
         act = parts[1]
-        if act == "ok":
-            t_uid, lang = int(parts[2]), parts[3]
-            await q.message.reply_text("اختار مدة الاشتراك:",
-                                       reply_markup=_dur_kb("own:dur", t_uid, lang))
-        elif act == "no":
-            t_uid = int(parts[2])
-            tu = db.user(t_uid)
-            if tu:
-                tu["pro_req"] = None
-                db.mark()
-                try:
-                    await ctx.bot.send_message(t_uid, "❌ للأسف طلب اشتراكك Pro اترفض.")
-                except Exception:
-                    pass
-            await q.message.reply_text("اترفض ✔️")
-        elif act == "dur":
-            t_uid, lang, days = int(parts[2]), parts[3], int(parts[4])
-            if await _grant(ctx.bot, db, t_uid, lang, days):
-                await q.message.reply_text("✅ اتفعّل Pro لـ %d" % t_uid)
-        elif act == "bc:send":
+        if act == "bc:send":
             text = ctx.user_data.pop("bc_text", None)
             if not text:
                 await q.message.reply_text("مفيش رسالة محفوظة.")
