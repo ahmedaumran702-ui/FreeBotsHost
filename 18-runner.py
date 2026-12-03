@@ -1,8 +1,11 @@
-"""Runs each user's bot file as a limited subprocess, with auto-restart and logs."""
+"""Runs each user's bot files as limited subprocesses, with auto-restart and logs.
+
+Processes are keyed per (user, file): each uploaded file runs on its own with its
+own log and its own optional BOT_TOKEN environment value.
+"""
 import asyncio
 import os
 import resource
-import shutil
 import time
 
 import config
@@ -27,33 +30,49 @@ def _limits():
 
 
 class Proc:
-    def __init__(self, uid):
+    def __init__(self, uid, fname):
         self.uid = uid
+        self.file = fname
         self.proc = None
         self.monitor = None
         self.stopping = False
         self.restarts = []          # timestamps of recent restarts
         self.started_at = 0
-        self.file = ""
+        self.token = None
 
 
 class Runner:
     def __init__(self, notify):
-        self.procs = {}             # uid -> Proc
+        self.procs = {}             # "uid|file" -> Proc
         self.notify = notify        # async func(uid, text)
+        self.on_exit = None         # async func(uid, fname, code, still_running)
+
+    @staticmethod
+    def _key(uid, fname):
+        return "%s|%s" % (uid, fname)
 
     def running_count(self):
         return sum(1 for p in self.procs.values() if p.proc and p.proc.returncode is None)
 
-    def is_running(self, uid):
-        p = self.procs.get(uid)
+    def is_running(self, uid, fname=None):
+        if fname is None:
+            return any(p.uid == uid and p.proc and p.proc.returncode is None
+                       for p in self.procs.values())
+        p = self.procs.get(self._key(uid, fname))
         return bool(p and p.proc and p.proc.returncode is None)
 
-    def log_path(self, uid):
-        return os.path.join(config.USERS_DIR, str(uid), "run.log")
+    def uptime(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
+        if p and p.proc and p.proc.returncode is None and p.started_at:
+            return int(time.time() - p.started_at)
+        return 0
 
-    async def start(self, uid, path, lang, label):
-        if self.is_running(uid):
+    def log_path(self, uid, fname):
+        safe = fname.replace("/", "_").replace("\\", "_")
+        return os.path.join(config.USERS_DIR, str(uid), "run_%s.log" % safe)
+
+    async def start(self, uid, fname, path, lang, token=None):
+        if self.is_running(uid, fname):
             return True, "شغال بالفعل"
         if self.running_count() >= config.MAX_RUNNING:
             return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
@@ -67,27 +86,27 @@ class Runner:
                 fp = os.path.join(root, fn)
                 os.chown(fp, n, n)
                 os.chmod(fp, 0o600)
-        os.chown(udir, n, n)
-        os.chmod(udir, 0o700)
-        log = open(self.log_path(uid), "ab", buffering=0)
+        log = open(self.log_path(uid, fname), "ab", buffering=0)
         cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
-               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
+               "BOT_TOKEN": token or ""}
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
-                cwd=path.rsplit("/", 1)[0], env=env, preexec_fn=_limits)
+                cwd=udir, env=env, preexec_fn=_limits)
         except Exception as e:
             return False, "مش قادر أشغّل الملف: %s" % e
-        p = self.procs.get(uid) or Proc(uid)
-        p.proc, p.stopping, p.started_at, p.file = proc, False, time.time(), label
-        self.procs[uid] = p
+        key = self._key(uid, fname)
+        p = self.procs.get(key) or Proc(uid, fname)
+        p.proc, p.stopping, p.started_at, p.token = proc, False, time.time(), token
+        self.procs[key] = p
         if p.monitor is None or p.monitor.done():
             p.monitor = asyncio.ensure_future(self._watch(p))
-        return True, "اتشغّل ✅"
+        return True, "اتشغّل"
 
-    async def stop(self, uid):
-        p = self.procs.get(uid)
+    async def stop(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
         if not p or not p.proc or p.proc.returncode is not None:
             return False, "مش شغال"
         p.stopping = True
@@ -99,42 +118,52 @@ class Runner:
                 p.proc.kill()
             except ProcessLookupError:
                 pass
-        return True, "اتوقف ⏹"
+        return True, "اتوقف"
 
-    async def restart(self, uid):
-        p = self.procs.get(uid)
-        label = p.file if p else None
-        await self.stop(uid)
-        return label
+    async def stop_all(self, uid):
+        n = 0
+        for p in list(self.procs.values()):
+            if p.uid == uid and p.proc and p.proc.returncode is None:
+                await self.stop(uid, p.file)
+                n += 1
+        return n
 
     async def _watch(self, p):
         proc = p.proc
         code = await proc.wait()
         if p.stopping:
             return
+        if code == 0:
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s خلّص شغله واتقفل." % p.file)
+            return
         now = time.time()
         p.restarts = [t for t in p.restarts if now - t < 3600]
         if len(p.restarts) >= 5:
-            await self.notify(p.uid, "⚠️ البوت بتاعك بيقع كتير، وقّفته. راجع السجلات وعدّل الكود.")
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s بيقع كتير، وقّفته. راجع السجلات وعدّل الكود."
+                              % p.file)
             return
         p.restarts.append(now)
         delay = min(5 * len(p.restarts), 300)
         await asyncio.sleep(delay)
         if p.stopping or not (p.proc is proc):
             return
-        await self.notify(p.uid, "🔄 البوت بتاعك وقع (كود %s)، بشغّله تاني..." % code)
-        # re-enter start with the same file
+        await self.notify(p.uid, "الملف %s وقع (كود %s)، بشغّله تاني..." % (p.file, code))
         p.proc = None
-        # path/label are kept on p
         path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
         lang = "python" if p.file.endswith(".py") else "php"
         if os.path.exists(path):
-            ok, msg = await self.start(p.uid, path, lang, p.file)
+            ok, msg = await self.start(p.uid, p.file, path, lang, p.token)
             if not ok:
-                await self.notify(p.uid, "❌ مش قادر أعيد التشغيل: %s" % msg)
+                if self.on_exit:
+                    await self.on_exit(p.uid, p.file, code, False)
+                await self.notify(p.uid, "مش قادر أعيد تشغيل %s: %s" % (p.file, msg))
 
-    def tail_log(self, uid, lines=30):
-        lp = self.log_path(uid)
+    def tail_log(self, uid, fname, lines=30):
+        lp = self.log_path(uid, fname)
         if not os.path.exists(lp):
             return "مفيش سجلات لسه."
         with open(lp, "rb") as f:
@@ -145,11 +174,17 @@ class Runner:
         out = "\n".join(data.splitlines()[-lines:]).strip()
         return out[-3500:] if out else "مفيش سجلات لسه."
 
-    def truncate_log(self, uid):
-        lp = self.log_path(uid)
-        if os.path.exists(lp) and os.path.getsize(lp) > MAX_LOG:
-            with open(lp, "rb") as f:
-                f.seek(-MAX_LOG // 2, 2)
-                tail = f.read()
-            with open(lp, "wb") as f:
-                f.write(tail)
+    def truncate_log(self, uid, fname=None):
+        if fname is not None:
+            paths = [self.log_path(uid, fname)]
+        else:
+            d = os.path.join(config.USERS_DIR, str(uid))
+            paths = [os.path.join(d, fn) for fn in os.listdir(d)
+                     if fn.startswith("run_") and fn.endswith(".log")] if os.path.isdir(d) else []
+        for lp in paths:
+            if os.path.exists(lp) and os.path.getsize(lp) > MAX_LOG:
+                with open(lp, "rb") as f:
+                    f.seek(-MAX_LOG // 2, 2)
+                    tail = f.read()
+                with open(lp, "wb") as f:
+                    f.write(tail)
