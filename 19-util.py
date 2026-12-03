@@ -5,35 +5,48 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 
 import config
 
-BTN_UPLOAD = "📤 رفع ملف"
-BTN_FILES = "📁 ملفاتي"
-BTN_RUN = "▶ تشغيل"
-BTN_STOP = "⏹ إيقاف"
-BTN_RESTART = "🔄 إعادة تشغيل"
-BTN_LOGS = "📜 السجلات"
-BTN_PRO = "⭐ اشتراك Pro"
-BTN_GIFT = "🎁 الهدية اليومية"
-BTN_INVITE = "🔗 رابط الدعوة"
-BTN_ACCOUNT = "ℹ️ حسابي"
-BTN_PANEL = "🛠 لوحة التحكم"
-
-MENU_BTNS = [BTN_UPLOAD, BTN_FILES, BTN_RUN, BTN_STOP, BTN_RESTART, BTN_LOGS,
-             BTN_PRO, BTN_GIFT, BTN_INVITE, BTN_ACCOUNT]
+BTN_UPLOAD = "رفع ملف"
+BTN_FILES = "ملفاتي"
+BTN_PRO = "اشتراك Pro"
+BTN_GIFT = "الهدية اليومية"
+BTN_INVITE = "رابط الدعوة"
+BTN_ACCOUNT = "حسابي"
+BTN_PANEL = "لوحة التحكم"
 
 
-def main_menu(admin=False, has_files=True):
+def main_menu(admin=False):
     rows = [
         [BTN_UPLOAD, BTN_FILES],
+        [BTN_ACCOUNT, BTN_INVITE],
+        [BTN_PRO, BTN_GIFT],
     ]
-    if has_files:
-        rows.append([BTN_RUN, BTN_STOP, BTN_RESTART])
-        rows.append([BTN_LOGS, BTN_ACCOUNT])
-    else:
-        rows.append([BTN_ACCOUNT])
-    rows.append([BTN_PRO, BTN_GIFT, BTN_INVITE])
     if admin:
         rows.append([BTN_PANEL])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+
+
+def files_kb(u, runner, uid):
+    rows = []
+    for i, f in enumerate(u.get("files", [])):
+        state = "شغال" if runner.is_running(uid, f["name"]) else "متوقف"
+        rows.append([InlineKeyboardButton("%s [%s]" % (f["name"], state),
+                                          callback_data="f:open:%d" % i)])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def file_kb(idx, running):
+    rows = []
+    if running:
+        rows.append([InlineKeyboardButton("إيقاف", callback_data="f:stop:%d" % idx),
+                     InlineKeyboardButton("إعادة تشغيل", callback_data="f:restart:%d" % idx)])
+    else:
+        rows.append([InlineKeyboardButton("تشغيل", callback_data="f:run:%d" % idx)])
+    rows.append([InlineKeyboardButton("السجلات", callback_data="f:logs:%d" % idx),
+                 InlineKeyboardButton("فحص الأخطاء", callback_data="f:check:%d" % idx)])
+    rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
+    rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
+    rows.append([InlineKeyboardButton("رجوع", callback_data="f:back")])
+    return InlineKeyboardMarkup(rows)
 
 
 def user_dir(uid):
@@ -76,11 +89,12 @@ def lang_of(fname):
 
 async def missing_channels(bot, db, uid):
     missing = []
-    for ch in db.state["settings"].get("forced_channels", []):
+    for e in db.state["settings"].get("forced_channels", []):
+        ch_id = e.get("id") if isinstance(e, dict) else e
         try:
-            m = await bot.get_chat_member(ch, uid)
+            m = await bot.get_chat_member(ch_id, uid)
             if m.status in ("left", "kicked"):
-                missing.append(ch)
+                missing.append(e)
         except Exception:
             pass
     return missing
@@ -88,10 +102,13 @@ async def missing_channels(bot, db, uid):
 
 def join_kb(channels):
     rows = []
-    for ch in channels:
-        uname = ch.lstrip("@")
-        rows.append([InlineKeyboardButton("📢 اشترك في %s" % ch, url="https://t.me/%s" % uname)])
-    rows.append([InlineKeyboardButton("✅ اشتركت، تأكد", callback_data="sub:check")])
+    for e in channels:
+        if isinstance(e, dict):
+            title, url = e.get("title") or "القناة", e.get("url")
+        else:
+            title, url = str(e), "https://t.me/%s" % str(e).lstrip("@")
+        rows.append([InlineKeyboardButton("اشترك في %s" % title, url=url)])
+    rows.append([InlineKeyboardButton("اشتركت، تأكد", callback_data="sub:check")])
     return InlineKeyboardMarkup(rows)
 
 
