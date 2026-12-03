@@ -16,11 +16,15 @@ def _db(ctx):
 async def new_user_card(bot, db, uid, u, ref_by=None):
     owner = db.state.get("owner")
     if not owner:
+        print("[owner] notify skipped: no owner set", flush=True)
         return
     ref_txt = ""
     if ref_by and db.user(ref_by):
         r = db.user(ref_by)
         ref_txt = "\nجه عن طريق: %s" % (r.get("username") or ref_by)
+    uname = (u.get("username") or "").strip()
+    user_line = ("@" + uname) if uname else "مفيش"
+    total = len(db.state.get("users", {}))
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("فعّل Pro", callback_data="u:pro:%d" % uid),
         InlineKeyboardButton("حظر", callback_data="u:block:%d" % uid)],
@@ -29,10 +33,11 @@ async def new_user_card(bot, db, uid, u, ref_by=None):
     try:
         await bot.send_message(
             owner,
-            "مستخدم جديد!\nالاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>%s"
-            % (_html.escape(str(u["name"]), quote=False),
-               _html.escape(str(u.get("username") or "—"), quote=False),
-               uid, ref_txt),
+            "مستخدم جديد!\nالاسم: %s\nاليوزر: %s\nالرقم: <code>%d</code>\n"
+            "عدد المستخدمين دلوقتي: <b>%d</b>%s"
+            % (_html.escape(str(u.get("name") or "بدون اسم"), quote=False),
+               _html.escape(user_line, quote=False),
+               uid, total, ref_txt),
             parse_mode="HTML", reply_markup=kb)
     except Exception as e:
         print("[owner] notify failed: %r" % e, flush=True)
