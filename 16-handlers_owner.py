@@ -102,15 +102,15 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not db.is_admin(uid):
         return
-    text = (update.message.text or "").strip().replace("️", "")
+    text = (update.message.text or "").strip()
     awaiting = ctx.user_data.pop("await", None)
 
     if text == util.BTN_BACK:
         await update.message.reply_text(
-            "القائمة الرئيسية 👇", reply_markup=util.main_menu(db.is_admin(uid)))
+            "القائمة الرئيسية", reply_markup=util.main_menu(db.is_admin(uid)))
         return
     if text == util.BTN_PANEL:
-        await update.message.reply_text("⚙️ لوحة التحكم",
+        await update.message.reply_text("لوحة التحكم",
                                         reply_markup=util.section_kb())
         await show_panel(update.message, db)
         return
@@ -154,7 +154,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif awaiting == "add_channel" and is_owner:
         if "t.me/+" in text or "joinchat" in text:
             await update.message.reply_text(
-                "لينكات الدعوة الخاصة مش بتنفع. ابعت اللينك العام بتاع القناة "
+                "لينكات الدعوة الخاصة مش بتنفع. ابعت اللينك العام بتاع القناة"
                 "(https://t.me/username) أو يوزرها.")
             return
         uname = _channel_from_link(text)
