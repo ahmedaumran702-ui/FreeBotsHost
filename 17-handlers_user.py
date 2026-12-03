@@ -95,6 +95,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await new_user_card(ctx.bot, db, uid, u, ref_by)
     await update.message.reply_text(
         welcome, reply_markup=util.main_menu(db.is_admin(uid)))
+    if db.is_owner(uid):
+        await update.message.reply_text(
+            "أنت مالك البوت: رفع الملفات والمواقع بلا حدود، ومفيش خصم نقاط "
+            "من رصيدك خالص. التحكم الكامل في لوحة التحكم.")
     if is_new and ref_by:
         await referral_reward(ctx.bot, db, ref_by)
 
@@ -155,7 +159,8 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "وصلت للحد الأقصى (%d ملف). امسح ملف أو اشترك في Pro." % max_files)
         return
-    if not db.is_owner(uid) and u.get("points", 0) < UPLOAD_COST:
+    free_upload = db.is_owner(uid) or db.pro_active(u)
+    if not free_upload and u.get("points", 0) < UPLOAD_COST:
         await update.message.reply_text(
             "رصيدك مش كفاية: الرفع بيكلّف %d نقطة ومعاك %d.\n"
             "جمّع نقاط من الهدية اليومية أو من رابط الدعوة بتاعك."
@@ -191,7 +196,11 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     else:
         u["files"].append(meta)
     cost_note = ""
-    if not db.is_owner(uid):
+    if db.is_owner(uid):
+        cost_note = "\nأنت المالك: مفيش خصم نقاط ورفع بلا حدود."
+    elif db.pro_active(u):
+        cost_note = "\nاشتراك البوتات Pro: مفيش خصم نقاط."
+    else:
         u["points"] = u.get("points", 0) - UPLOAD_COST
         cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
     db.mark()
@@ -218,8 +227,9 @@ async def _syntax_check(path, lang):
 
 async def _sites_section(update, ctx, db, uid, u):
     """Website section: list of the user's sites with links and controls."""
-    is_pro = db.site_active(u) or db.is_owner(uid)
-    max_sites, max_bytes = sites.limits(is_pro)
+    is_owner = db.is_owner(uid)
+    is_pro = db.site_active(u) or is_owner
+    max_sites, max_bytes = sites.limits(is_pro, is_owner)
     own = u.get("sites", [])
     rows = []
     blocks = []
@@ -242,7 +252,12 @@ async def _sites_section(update, ctx, db, uid, u):
     if len(own) < max_sites:
         rows.insert(0, [InlineKeyboardButton("رفع موقع جديد",
                                              callback_data="site:new")])
-    cost = "رفع الموقع بيكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
+    if is_owner:
+        cost = "أنت المالك: رفع المواقع بلا حدود ومفيش خصم نقاط."
+    elif db.site_active(u):
+        cost = "اشتراك استضافة المواقع: مفيش خصم نقاط."
+    else:
+        cost = "رفع الموقع بيكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
     if blocks:
         txt = ("مواقعك (%d من %d):\n\n%s\n\n%s"
                % (len(own), max_sites, "\n\n".join(blocks), cost))
@@ -265,13 +280,15 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         await update.message.reply_text(
             "ابعت الموقع كملف zip أو ملف HTML واحد.")
         return
-    is_pro = db.site_active(u) or db.is_owner(uid)
-    max_bytes = sites.limits(is_pro)[1]
-    ok, msg = sites.validate_upload(u, is_pro, doc.file_size)
+    is_owner = db.is_owner(uid)
+    is_pro = db.site_active(u) or is_owner
+    max_bytes = sites.limits(is_pro, is_owner)[1]
+    ok, msg = sites.validate_upload(u, is_pro, doc.file_size, is_owner)
     if not ok:
         await update.message.reply_text(msg)
         return
-    if not db.is_owner(uid) and u.get("points", 0) < SITE_COST:
+    free_site = is_owner or db.site_active(u)
+    if not free_site and u.get("points", 0) < SITE_COST:
         await update.message.reply_text(
             "رصيدك مش كفاية: رفع الموقع بيكلّف %d نقطة ومعاك %d.\n"
             "جمّع نقاط من الهدية اليومية أو من رابط الدعوة بتاعك."
@@ -310,7 +327,11 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     except Exception as e:
         print("[sites] backup failed: %r" % e, flush=True)
     cost_note = ""
-    if not db.is_owner(uid):
+    if is_owner:
+        cost_note = "\nأنت المالك: مفيش خصم نقاط ورفع بلا حدود."
+    elif db.site_active(u):
+        cost_note = "\nاشتراك استضافة المواقع: مفيش خصم نقاط."
+    else:
         u["points"] = u.get("points", 0) - SITE_COST
         cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (SITE_COST, u["points"])
     db.mark()
