@@ -23,15 +23,24 @@ def _alloc_num(uid):
     return 20000 + (int(uid) % 40000)
 
 
-def _limits():
-    n = _alloc_num(_CURRENT_UID[0])
-    os.setgid(n)
-    os.setuid(n)
-    resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
-    resource.setrlimit(resource.RLIMIT_CPU, (3600,) * 2)
-    resource.setrlimit(resource.RLIMIT_NPROC, (64,) * 2)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (128,) * 2)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024,) * 2)
+def _limits_for(uid):
+    """Build the setuid/limits hook for one specific user.
+
+    Built per spawn so two starts running at the same time can never hand a
+    child the wrong uid through a shared global.
+    """
+    n = _alloc_num(uid)
+
+    def _apply():
+        os.setgid(n)
+        os.setuid(n)
+        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
+        resource.setrlimit(resource.RLIMIT_CPU, (3600,) * 2)
+        resource.setrlimit(resource.RLIMIT_NPROC, (64,) * 2)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (128,) * 2)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024,) * 2)
+
+    return _apply
 
 
 _TOKEN_RE = re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b")
@@ -112,6 +121,13 @@ class Runner:
                 pass
         return round(pages * 4096 / 1048576, 1)
 
+    def total_mem_mb(self):
+        total = 0.0
+        for p in list(self.procs.values()):
+            if p.proc and p.proc.returncode is None:
+                total += self.proc_mem_mb(p.uid, p.file)
+        return round(total, 1)
+
     def flag_path(self, uid, fname):
         return os.path.join(config.USERS_DIR, str(uid),
                             ".stop_" + fname.replace("/", "_"))
@@ -119,7 +135,6 @@ class Runner:
     async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None):
         import shlex
         n = _alloc_num(uid)
-        _CURRENT_UID[0] = uid
         for root, _dirs, files in os.walk(udir):
             os.chown(root, n, n)
             os.chmod(root, 0o700)
@@ -151,7 +166,7 @@ class Runner:
             env["BOT_TOKEN"] = token
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
-            cwd=udir, env=env, preexec_fn=_limits)
+            cwd=udir, env=env, preexec_fn=_limits_for(uid))
         return proc
 
     async def start(self, uid, fname, path, lang, token=None):
@@ -159,6 +174,9 @@ class Runner:
             return True, "شغال بالفعل"
         if self.running_count() >= config.MAX_RUNNING:
             return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        if self.total_mem_mb() > config.MEM_GUARD_MB:
+            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
+                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
@@ -265,6 +283,9 @@ class Runner:
             return False, "مش قادر أحدد رابط السيرفر العام."
         if self.running_count() >= config.MAX_RUNNING:
             return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        if self.total_mem_mb() > config.MEM_GUARD_MB:
+            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
+                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
