@@ -13,6 +13,7 @@ except ImportError:  # PTB build without copy_text
 from telegram.ext import ContextTypes
 
 import config
+import sites
 import util
 from handlers_owner import new_user_card, referral_reward
 from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST, INVITE_REWARD
@@ -109,6 +110,10 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     doc = update.message.document
     fname = os.path.basename(doc.file_name or "")
+    ua = ctx.user_data.pop("user_await", None)
+    if ua and ua[0] == "site":
+        await _site_upload(update, ctx, db, uid, u, doc)
+        return
     lang = util.lang_of(fname)
     if not lang:
         await update.message.reply_text("ابعت ملف بايثون (.py) أو PHP (.php) بس.")
@@ -185,6 +190,86 @@ async def _syntax_check(path, lang):
         return False, str(e)
 
 
+async def _sites_section(update, ctx, db, uid, u):
+    """Website section: list of the user's sites with links and controls."""
+    max_sites, max_bytes = sites.limits(db.pro_active(u) or db.is_owner(uid))
+    own = u.get("sites", [])
+    rows = []
+    blocks = []
+    for s in own:
+        link = sites.public_url(uid, s)
+        blocks.append("%s (%s)\n%s" % (s["name"],
+                                        "PHP" if s["kind"] == "php" else "HTML",
+                                        link))
+        rows.append([InlineKeyboardButton("حذف: %s" % s["name"][:20],
+                                          callback_data="site:del:%s" % s["id"])])
+    if len(own) < max_sites:
+        rows.insert(0, [InlineKeyboardButton("رفع موقع جديد",
+                                             callback_data="site:new")])
+    if blocks:
+        txt = ("مواقعك (%d من %d):\n\n%s\n\n"
+               "ارفع ملف zip فيه index.html، أو ملف HTML واحد."
+               % (len(own), max_sites, "\n\n".join(blocks)))
+    else:
+        txt = ("مفيش مواقع لسه. اضغط رفع موقع جديد.\n\n"
+               "ارفع ملف zip فيه index.html، أو ملف HTML واحد.\n"
+               "الحد: %d موقع وحجم حتى %d ميجا."
+               % (max_sites, max_bytes // 1048576))
+    await update.message.reply_text(txt, reply_markup=util.section_kb())
+    if rows:
+        await update.message.reply_text("التحكم:",
+                                        reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def _site_upload(update, ctx, db, uid, u, doc):
+    import zipfile
+    fname = os.path.basename(doc.file_name or "")
+    low = fname.lower()
+    if not (low.endswith(".zip") or low.endswith(".html") or low.endswith(".htm")):
+        await update.message.reply_text(
+            "ابعت الموقع كملف zip أو ملف HTML واحد.")
+        return
+    ok, msg = sites.validate_upload(u, db.pro_active(u) or db.is_owner(uid),
+                                    doc.file_size)
+    if not ok:
+        await update.message.reply_text(msg)
+        return
+    status = await update.message.reply_text("برفع الموقع...")
+    path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
+    name = fname.rsplit(".", 1)[0]
+    try:
+        if low.endswith(".zip"):
+            site = sites.install_site(db.state, u, uid, path, name, doc.file_size)
+        else:
+            site = sites.install_html(db.state, u, uid, path, name, doc.file_size)
+    except Exception as e:
+        await status.edit_text("الملف مش صالح كموقع: %s" % str(e)[:120])
+        return
+    backup_path = path
+    if not low.endswith(".zip"):
+        backup_path = path + ".zip"
+        with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(path, "index.html")
+    try:
+        with open(backup_path, "rb") as fh:
+            sent = await ctx.bot.send_document(
+                config.BACKUP_CHAT_ID, fh,
+                filename="site-%s-%s.zip" % (uid, site["id"]),
+                disable_notification=True)
+        site["zip_file_id"] = sent.document.file_id
+    except Exception as e:
+        print("[sites] backup failed: %r" % e, flush=True)
+    db.mark()
+    link = sites.public_url(uid, site)
+    share = "https://t.me/share/url?url=%s&text=%s" % (
+        quote(link, safe=""), quote("شوف الموقع اللي عملته", safe=""))
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("فتح الموقع", url=link)],
+                               [InlineKeyboardButton("مشاركة الرابط", url=share)]])
+    await status.edit_text(
+        "الموقع اترفع واشتغل.\nالنوع: %s\nالرابط:\n%s"
+        % ("PHP" if site["kind"] == "php" else "HTML", link), reply_markup=kb)
+
+
 async def send_files_list(msg, db, runner, uid, u):
     if not u["files"]:
         await msg.reply_text("مفيش ملفات لسه. ارفع ملف من زرار رفع ملف.")
@@ -204,7 +289,7 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
         return
     menu_btns = {util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO, util.BTN_GIFT,
                  util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL, util.BTN_TIPS,
-                 util.BTN_BACK}
+                 util.BTN_BACK, util.BTN_SITES}
     if text in ("الغاء", "إلغاء", "cancel") or text in menu_btns:
         await update.message.reply_text("اتلغى تغيير التوكن.")
         return
@@ -288,6 +373,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("ملفاتي",
                                         reply_markup=util.section_kb())
         await send_files_list(update.message, db, runner, uid, u)
+    elif text == util.BTN_SITES:
+        await _sites_section(update, ctx, db, uid, u)
     elif text == util.BTN_ACCOUNT:
         max_files, max_size = db.limits_for(uid, u)
         me = await ctx.bot.get_me()
