@@ -183,7 +183,7 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
         await update.message.reply_text("الملف ده مش موجود دلوقتي.")
         return
     menu_btns = {util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO, util.BTN_GIFT,
-                 util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL}
+                 util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL, util.BTN_TIPS}
     if text in ("الغاء", "إلغاء", "cancel") or text in menu_btns:
         await update.message.reply_text("اتلغى تغيير التوكن.")
         return
@@ -235,6 +235,16 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
         return
 
+    if text == util.BTN_TIPS:
+        await update.message.reply_text(
+            "نصائح مهمة عشان البوت بتاعك يفضل شغال:\n"
+            "1) لو بتستخدم مكتبة طلبات خام زي urllib، خلي مهلة الـ long-poll "
+            "قصيرة (10 ثواني) - المهالات الطويلة ممكن تنقطع على السيرفر.\n"
+            "2) سجّل توكن البوت بتاعك من زرار تغيير التوكن عشان يتفضل محفوظ.\n"
+            "3) راقب السجلات من زرار السجلات أول بأول - أي خطأ هيظهر هناك.\n"
+            "4) البوت بيتعاد تشغيله لوحده لو وقع - هيوصلك إشعار بده.\n"
+            "5) حمّل نسخة من ملفك كل شوية من زرار تحميل نسخة.")
+        return
     if text == util.BTN_UPLOAD:
         await update.message.reply_text(
             "ابعت ملف بايثون (.py) أو PHP (.php) كـ Document (مش نص).\n"
