@@ -12,6 +12,7 @@ import callbacks
 import config
 import handlers_owner
 import handlers_user
+import util
 from db import DB
 from runner import Runner
 
@@ -174,9 +175,54 @@ async def _log_mirror(runner):
             except Exception:
                 pass
 
+USERDIAG_SRC = r"""
+import os, socket, time, urllib.error, urllib.request
+def log(m): print("[userdiag] " + m, flush=True)
+log("uid=%d" % os.getuid())
+t0 = time.time()
+try:
+    log("dns %.2fs %s" % (time.time() - t0,
+        sorted({i[4][0] for i in socket.getaddrinfo("api.telegram.org", 443)})))
+except Exception as e:
+    log("dns FAIL %r" % e)
+for i in range(4):
+    t0 = time.time()
+    try:
+        req = urllib.request.Request("https://api.telegram.org/bot0:0/getMe",
+                                     data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read(50)
+        log("post#%d ok %.1fs" % (i, time.time() - t0))
+    except urllib.error.HTTPError as e:
+        e.read()
+        log("post#%d http%d %.1fs" % (i, e.code, time.time() - t0))
+    except Exception as e:
+        log("post#%d FAIL %.1fs %r" % (i, time.time() - t0, e))
+    time.sleep(1)
+log("done")
+"""
+
+
+async def _user_net_diag(app):
+    """Run the net-diag script as a real user process (setuid + limits +
+    shim) once per boot; it exits by itself. Passive: fake token, no polling."""
+    runner: Runner = app.bot_data["runner"]
+    await asyncio.sleep(12)
+    uid = 999999999
+    udir = util.user_dir(uid)
+    os.makedirs(udir, exist_ok=True)
+    path = os.path.join(udir, "netdiag.py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(USERDIAG_SRC)
+    ok, msg = await runner.start(uid, "netdiag.py", path, "python")
+    print("[bot] user netdiag start: %s %s" % (ok, msg), flush=True)
+
+
 async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
+    asyncio.create_task(_user_net_diag(app))
     db.set_bot(app.bot)
     await db.load()
     await refresh_commands(app.bot, db.state.get("owner"))
