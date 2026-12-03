@@ -23,10 +23,11 @@ def _runner(ctx):
     return ctx.bot_data["runner"]
 
 
-ABOUT_TEXT = ("بوت استضافة بوتات مجاني.\n"
-              "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها في ملفاتي وتشغّلها بنفسك.\n"
+ABOUT_TEXT = ("بوت استضافة بوتات تليجرام.\n"
+              "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n\n"
               "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
-              "Pro: ملفات بلا حدود وحجم حتى 20 ميجا.\n"
+              "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا.\n\n"
+              "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها في ملفاتي وتشغّلها بنفسك.\n"
               "للمساعدة كلم صاحب البوت.")
 
 
@@ -56,7 +57,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("لازم تشترك في القنوات دي الأول:",
                                         reply_markup=util.join_kb(missing))
         return
-    plan = "Pro" if db.pro_active(u) else "مجانية"
+    plan = "Pro" if db.pro_active(u) else "الخطة المجانية"
     try:
         welcome = db.state["settings"]["welcome"].format(
             name=update.effective_user.first_name or "", id=uid,
@@ -183,7 +184,8 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
         await update.message.reply_text("الملف ده مش موجود دلوقتي.")
         return
     menu_btns = {util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO, util.BTN_GIFT,
-                 util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL, util.BTN_TIPS}
+                 util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL, util.BTN_TIPS,
+                 util.BTN_BACK}
     if text in ("الغاء", "إلغاء", "cancel") or text in menu_btns:
         await update.message.reply_text("اتلغى تغيير التوكن.")
         return
@@ -235,6 +237,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
         return
 
+    if text == util.BTN_BACK:
+        if db.is_admin(uid):
+            return  # the owner's panel handler answers this one
+        await update.message.reply_text(
+            "القائمة الرئيسية 👇", reply_markup=util.main_menu(False))
+        return
     if text == util.BTN_TIPS:
         await update.message.reply_text(
             "نصائح مهمة عشان البوت بتاعك يفضل شغال:\n"
@@ -243,13 +251,17 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "2) سجّل توكن البوت بتاعك من زرار تغيير التوكن عشان يتفضل محفوظ.\n"
             "3) راقب السجلات من زرار السجلات أول بأول - أي خطأ هيظهر هناك.\n"
             "4) البوت بيتعاد تشغيله لوحده لو وقع - هيوصلك إشعار بده.\n"
-            "5) حمّل نسخة من ملفك كل شوية من زرار تحميل نسخة.")
+            "5) حمّل نسخة من ملفك كل شوية من زرار تحميل نسخة.",
+            reply_markup=util.section_kb())
         return
     if text == util.BTN_UPLOAD:
         await update.message.reply_text(
             "ابعت ملف بايثون (.py) أو PHP (.php) كـ Document (مش نص).\n"
-            "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.")
+            "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.",
+            reply_markup=util.section_kb())
     elif text == util.BTN_FILES:
+        await update.message.reply_text("📁 ملفاتي",
+                                        reply_markup=util.section_kb())
         await send_files_list(update.message, db, runner, uid, u)
     elif text == util.BTN_ACCOUNT:
         max_files, max_size = db.limits_for(uid, u)
@@ -264,37 +276,42 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                len(u["files"]),
                ("∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)), running,
                u.get("refs", 0), me.username, uid),
-            parse_mode="HTML")
+            parse_mode="HTML", reply_markup=util.section_kb())
     elif text == util.BTN_INVITE:
         me = await ctx.bot.get_me()
         await update.message.reply_text(
             "رابط دعوتك الخاص:\nt.me/%s?start=ref_%d\n\nكل دعوة ناجحة = %d نقطة هدية.\n"
-            "دعوت لحد دلوقتي: %d" % (me.username, uid, INVITE_REWARD, u.get("refs", 0)))
+            "دعوت لحد دلوقتي: %d" % (me.username, uid, INVITE_REWARD, u.get("refs", 0)),
+            reply_markup=util.section_kb())
     elif text == util.BTN_GIFT:
         await _gift(update, db, u)
     elif text == util.BTN_PRO:
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton("Pro بايثون", callback_data="pro:lang:python"),
             InlineKeyboardButton("Pro PHP", callback_data="pro:lang:php")]])
+        await update.message.reply_text("💎 اشتراك Pro",
+                                        reply_markup=util.section_kb())
         await update.message.reply_text(
-            "اشتراك Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها:",
+            "خطة Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها:",
             reply_markup=kb)
 
 
 async def _gift(update, db, u):
     s = db.state["settings"]
     if not s.get("gift_enabled"):
-        await update.message.reply_text("الهدية متوقفة دلوقتي.")
+        await update.message.reply_text("الهدية متوقفة دلوقتي.",
+                                        reply_markup=util.section_kb())
         return
     now = time.time()
     if now - u.get("last_gift", 0) < 86400:
         left = int((86400 - (now - u["last_gift"])) / 3600) + 1
-        await update.message.reply_text("خدت هديتك النهاردة. تعالى بعد %d ساعة." % left)
+        await update.message.reply_text("خدت هديتك النهاردة. تعالى بعد %d ساعة." % left,
+                                        reply_markup=util.section_kb())
         return
     u["last_gift"] = int(now)
-    amount = int(s.get("gift_amount", 10))
+    amount = int(s.get("gift_amount", 5))
     u["points"] = u.get("points", 0) + amount
     txt = s.get("gift_text", "هدية اليوم: {amount} نقطة").format(amount=amount)
     txt += "\nرصيدك دلوقتي: %d نقطة" % u["points"]
     db.mark()
-    await update.message.reply_text(txt)
+    await update.message.reply_text(txt, reply_markup=util.section_kb())
