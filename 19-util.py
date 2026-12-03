@@ -7,7 +7,7 @@ import config
 
 BTN_UPLOAD = "📤 رفع ملف"
 BTN_FILES = "📁 ملفاتي"
-BTN_RUN = "▶️ تشغيل"
+BTN_RUN = "▶ تشغيل"
 BTN_STOP = "⏹ إيقاف"
 BTN_RESTART = "🔄 إعادة تشغيل"
 BTN_LOGS = "📜 السجلات"
