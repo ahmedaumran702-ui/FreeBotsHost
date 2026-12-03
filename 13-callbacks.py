@@ -62,6 +62,7 @@ def _file_text(db, runner, uid, meta):
     if running:
         up = runner.uptime(uid, meta["name"])
         txt += " (منذ %d دقيقة)" % max(1, up // 60)
+        txt += "\nالرام: %.1f ميجا" % runner.proc_mem_mb(uid, meta["name"])
     txt += "\nالتوكن: %s" % ("مسجل" if meta.get("token") else "مش مسجل")
     return txt
 
@@ -127,6 +128,15 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             db.mark()
             await q.message.reply_text("%s (%s)" % (msg, meta["name"]))
             await _show_file(q, db, runner, uid, u, idx)
+        elif act == "dl":
+            path = os.path.join(util.user_dir(uid), meta["name"])
+            if os.path.exists(path):
+                with open(path, "rb") as fh:
+                    await q.message.reply_document(
+                        fh, filename=meta["name"],
+                        caption="نسخة من ملفك: %s" % meta["name"])
+            else:
+                await q.message.reply_text("الملف مش موجود على السيرفر.")
         elif act == "stop":
             ok, msg = await runner.stop(uid, meta["name"])
             meta["running"] = False
@@ -315,7 +325,8 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # --- o:* panel ops ---
     s = db.state["settings"]
     owner_only = {"ch", "chadd", "chdel", "rename", "welcome", "gift", "gift:tog",
-                  "gift:type", "admins", "adm:add", "adm:del", "notify", "maint"}
+                  "gift:type", "admins", "adm:add", "adm:del", "notify", "maint",
+                  "blocked", "search", "autorestart"}
     if act in owner_only and not db.is_owner(uid):
         await q.message.reply_text("دي للمالك بس.")
         return
@@ -329,11 +340,34 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         files = sum(len(x.get("files", [])) for x in users.values())
         pro = sum(1 for x in users.values() if db.pro_active(x))
         refs = sum(x.get("refs", 0) for x in users.values())
+        boot = ctx.bot_data.get("boot_ts", time.time())
+        up_min = int(time.time() - boot) // 60
         await _edit(q,
             "الإحصائيات:\nالمستخدمون: %d (+%d النهاردة)\nPro: %d\n"
-            "بوتات شغالة دلوقتي: %d\nإجمالي الملفات: %d\nدعوات: %d"
-            % (len(users), new_today, pro, runner.running_count(), files, refs),
+            "بوتات شغالة دلوقتي: %d\nإجمالي الملفات: %d\nدعوات: %d\n"
+            "مدة تشغيل السيرفر: %d ساعة %d دقيقة"
+            % (len(users), new_today, pro, runner.running_count(), files, refs,
+               up_min // 60, up_min % 60),
             _back_kb("o:back"))
+    elif act == "blocked":
+        rows = []
+        for k, x in db.state["users"].items():
+            if x.get("blocked"):
+                rows.append([InlineKeyboardButton(
+                    "%s (@%s)" % (x["name"][:20], x.get("username") or "—"),
+                    callback_data="u:card:%s" % k)])
+        txt = "المحظورون: %d" % len(rows) if rows else "مفيش محظورين."
+        rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
+        await _edit(q, txt, InlineKeyboardMarkup(rows))
+    elif act == "search":
+        ctx.user_data["await"] = "user_search"
+        await _edit(q, "ابعت ID أو يوزر أو جزء من اسم المستخدم اللي تدور عليه:",
+                    _back_kb("o:back"))
+    elif act == "autorestart":
+        s["auto_restart"] = not s.get("auto_restart", True)
+        runner.auto_restart = s["auto_restart"]
+        db.mark()
+        await _edit(q, await _panel_text(db), panel_kb(db))
     elif act == "users":
         users = db.state["users"]
         rows = []
