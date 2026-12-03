@@ -65,10 +65,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         welcome = DB_DEFAULT_WELCOME.format(
             name=update.effective_user.first_name or "", id=uid,
             plan=plan, points=u.get("points", 0))
-    await update.message.reply_text(
-        welcome, reply_markup=util.main_menu(db.is_admin(uid)))
     if is_new and db.state["settings"].get("join_notify"):
         await new_user_card(ctx.bot, db, uid, u, ref_by)
+    await update.message.reply_text(
+        welcome, reply_markup=util.main_menu(db.is_admin(uid)))
     if is_new and ref_by:
         await referral_reward(ctx.bot, db, ref_by)
 
