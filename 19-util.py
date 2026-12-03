@@ -12,6 +12,7 @@ BTN_GIFT = "الهدية اليومية"
 BTN_INVITE = "رابط الدعوة"
 BTN_ACCOUNT = "حسابي"
 BTN_PANEL = "لوحة التحكم"
+BTN_TIPS = "نصائح"
 
 
 def main_menu(admin=False):
@@ -19,6 +20,7 @@ def main_menu(admin=False):
         [BTN_UPLOAD, BTN_FILES],
         [BTN_ACCOUNT, BTN_INVITE],
         [BTN_PRO, BTN_GIFT],
+        [BTN_TIPS],
     ]
     if admin:
         rows.append([BTN_PANEL])
@@ -43,6 +45,7 @@ def file_kb(idx, running):
         rows.append([InlineKeyboardButton("تشغيل", callback_data="f:run:%d" % idx)])
     rows.append([InlineKeyboardButton("السجلات", callback_data="f:logs:%d" % idx),
                  InlineKeyboardButton("فحص الأخطاء", callback_data="f:check:%d" % idx)])
+    rows.append([InlineKeyboardButton("تحميل نسخة", callback_data="f:dl:%d" % idx)])
     rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
     rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
     rows.append([InlineKeyboardButton("رجوع", callback_data="f:back")])
