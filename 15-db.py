@@ -39,6 +39,7 @@ DEFAULTS = {
     "gift_amount": 10,           # points per daily gift
     "gift_text": "هدية اليوم: {amount} نقطة اتضافت لرصيدك",
     "join_notify": True,
+    "auto_restart": True,
     "maintenance": False,
     "invites_reward": 5,
 }
