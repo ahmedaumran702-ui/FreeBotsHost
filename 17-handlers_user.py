@@ -218,7 +218,7 @@ async def _syntax_check(path, lang):
 
 async def _sites_section(update, ctx, db, uid, u):
     """Website section: list of the user's sites with links and controls."""
-    is_pro = db.pro_active(u) or db.is_owner(uid)
+    is_pro = db.site_active(u) or db.is_owner(uid)
     max_sites, max_bytes = sites.limits(is_pro)
     own = u.get("sites", [])
     rows = []
@@ -265,7 +265,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         await update.message.reply_text(
             "ابعت الموقع كملف zip أو ملف HTML واحد.")
         return
-    is_pro = db.pro_active(u) or db.is_owner(uid)
+    is_pro = db.site_active(u) or db.is_owner(uid)
     max_bytes = sites.limits(is_pro)[1]
     ok, msg = sites.validate_upload(u, is_pro, doc.file_size)
     if not ok:
@@ -449,12 +449,14 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         me = await ctx.bot.get_me()
         running = sum(1 for f in u["files"] if runner.is_running(uid, f["name"]))
         await update.message.reply_text(
-            "الاسم: %s\nالرقم (ID): <code>%d</code>\nالخطة: %s\n"
+            "الاسم: %s\nالرقم (ID): <code>%d</code>\n"
+            "اشتراك البوتات: %s\nاشتراك المواقع: %s\n"
             "النقاط: %d\n"
             "الملفات: %d / %s (شغالة دلوقتي: %d)\n"
             "المواقع: %d\n"
             "دعوت: %d\nرابط دعوتك: https://t.me/%s?start=%d"
-            % (u["name"], uid, util.fmt_plan(db, u), u.get("points", 0),
+            % (u["name"], uid, util.fmt_plan(db, u), util.fmt_site_plan(db, u),
+               u.get("points", 0),
                len(u["files"]),
                ("∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)), running,
                len(u.get("sites", [])),
@@ -480,14 +482,18 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif text == util.BTN_GIFT:
         await _gift(update, db, u)
     elif text == util.BTN_PRO:
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("Pro بايثون", callback_data="pro:lang:python"),
-            InlineKeyboardButton("Pro PHP", callback_data="pro:lang:php")]])
-        await update.message.reply_text("اشتراك Pro",
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("اشتراك بوتات (بايثون / PHP)",
+                                  callback_data="pro:bots")],
+            [InlineKeyboardButton("اشتراك استضافة مواقع",
+                                  callback_data="pro:site")]])
+        await update.message.reply_text("الاشتراكات",
                                         reply_markup=util.section_kb())
         await update.message.reply_text(
-            "خطة Pro: ملفات غير محدودة وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.\n"
-            "اختار خطة اللغة اللي عايزها:",
+            "عندنا اشتراكين منفصلين، كل واحد بمدة وتاريخ انتهاء لوحده:\n"
+            "1) اشتراك بوتات: ملفات بلا حدود وحجم حتى 20 ميجا.\n"
+            "2) اشتراك استضافة مواقع: 5 مواقع وحجم الموقع حتى 20 ميجا.\n\n"
+            "اختار اللي يناسبك:",
             reply_markup=kb)
     elif not db.is_admin(uid):
         await update.message.reply_text(
