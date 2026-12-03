@@ -3,7 +3,13 @@ import os
 import re
 import time
 
+from urllib.parse import quote
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+try:
+    from telegram import CopyTextButton
+except ImportError:  # PTB build without copy_text
+    CopyTextButton = None
 from telegram.ext import ContextTypes
 
 import config
@@ -39,11 +45,16 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db = _db(ctx)
     uid = update.effective_user.id
     ref_by = None
-    if ctx.args and ctx.args[0].startswith("ref_"):
+    payload = (ctx.args[0] if ctx.args else "").strip()
+    if payload.startswith("ref_"):
+        payload = payload[4:]  # old links keep working
+    if payload.isdigit():
         try:
-            ref_by = int(ctx.args[0][4:])
+            ref_by = int(payload)
         except ValueError:
             ref_by = None
+        if ref_by == uid:
+            ref_by = None  # no self-invites
     u, is_new = db.ensure_user(uid, update.effective_user.full_name,
                                update.effective_user.username, ref_by)
     me = await ctx.bot.get_me()
@@ -271,7 +282,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "الاسم: %s\nالرقم (ID): <code>%d</code>\nالخطة: %s\n"
             "النقاط: %d\n"
             "الملفات: %d / %s (شغالة دلوقتي: %d)\n"
-            "دعوت: %d\nرابط دعوتك: t.me/%s?start=ref_%d"
+            "دعوت: %d\nرابط دعوتك: https://t.me/%s?start=%d"
             % (u["name"], uid, util.fmt_plan(db, u), u.get("points", 0),
                len(u["files"]),
                ("∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)), running,
@@ -279,10 +290,21 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML", reply_markup=util.section_kb())
     elif text == util.BTN_INVITE:
         me = await ctx.bot.get_me()
+        link = "https://t.me/%s?start=%d" % (me.username, uid)
+        share = "https://t.me/share/url?url=%s&text=%s" % (
+            quote(link, safe=""),
+            quote("بوت استضافة بوتات تليجرام: ارفع بوتك وشغّله من غير سيرفر", safe=""))
+        rows = []
+        try:
+            rows.append([InlineKeyboardButton(
+                "نسخ الرابط", copy_text=CopyTextButton(text=link))])
+        except (TypeError, NameError):
+            pass
+        rows.append([InlineKeyboardButton("مشاركة الرابط", url=share)])
         await update.message.reply_text(
-            "رابط دعوتك الخاص:\nt.me/%s?start=ref_%d\n\nكل دعوة ناجحة = %d نقطة هدية.\n"
-            "دعوت لحد دلوقتي: %d" % (me.username, uid, INVITE_REWARD, u.get("refs", 0)),
-            reply_markup=util.section_kb())
+            "رابط دعوتك الخاص:\n%s\n\nكل دعوة ناجحة = %d نقطة هدية.\n"
+            "دعوت لحد دلوقتي: %d" % (link, INVITE_REWARD, u.get("refs", 0)),
+            reply_markup=InlineKeyboardMarkup(rows))
     elif text == util.BTN_GIFT:
         await _gift(update, db, u)
     elif text == util.BTN_PRO:
