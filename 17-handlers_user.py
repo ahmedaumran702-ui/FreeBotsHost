@@ -68,6 +68,11 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     me = await ctx.bot.get_me()
     db.state["bot_username"] = me.username
     db.mark()
+    if is_new and db.state["settings"].get("join_notify"):
+        try:
+            await new_user_card(ctx.bot, db, uid, u, ref_by)
+        except Exception as e:
+            print("[owner] notify failed: %r" % e, flush=True)
     if u.get("blocked"):
         await update.message.reply_text("حسابك متوقف. كلم صاحب البوت.")
         return
@@ -91,8 +96,6 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         welcome = DB_DEFAULT_WELCOME.format(
             name=update.effective_user.first_name or "", id=uid,
             plan=plan, points=u.get("points", 0))
-    if is_new and db.state["settings"].get("join_notify"):
-        await new_user_card(ctx.bot, db, uid, u, ref_by)
     await update.message.reply_text(
         welcome, reply_markup=util.main_menu(db.is_admin(uid)))
     if db.is_owner(uid):
