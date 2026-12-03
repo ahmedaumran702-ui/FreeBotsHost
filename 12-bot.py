@@ -242,10 +242,12 @@ async def _ytdlp_update():
 async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
+    app.bot_data["boot_ts"] = time.time()
     asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
     db.set_bot(app.bot)
     await db.load()
+    runner.auto_restart = db.state["settings"].get("auto_restart", True)
     await refresh_commands(app.bot, db.state.get("owner"))
     try:
         await app.bot.set_my_short_description(DESC_SHORT)
