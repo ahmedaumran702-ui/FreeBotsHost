@@ -18,12 +18,15 @@ import util
 from db import DB
 from runner import Runner
 
-DESC_SHORT = "استضف بوتاتك: خطة مجانية وخطة Pro مدفوعة. ارفع ملفات بايثون أو PHP وشغّلها من ملفاتي."
-DESC_LONG = ("بوت استضافة بوتات تليجرام - خطة مجانية وخطة Pro مدفوعة:\n"
+DESC_SHORT = ("استضف بوتاتك ومواقعك: بايثون وPHP ومواقع HTML. "
+              "خطة مجانية وخطة Pro.")
+DESC_LONG = ("استضافة بوتات تليجرام ومواقع - خطة مجانية وخطة Pro:\n"
              "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
              "وراجع سجلاتها من قايمة ملفاتي.\n"
-             "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا.\n"
-             "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا.")
+             "وكمان ارفع موقع جاهز (ملف zip فيه index.html أو ملف HTML واحد) "
+             "وهتاخد رابط شغال على طول من زرار مواقعي.\n"
+             "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
+             "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.")
 
 
 def _net_diag():
@@ -128,7 +131,16 @@ async def _wh_proxy(request):
 
 async def _on_error(update, ctx):
     """Last line of defence: log the failure and always answer the user."""
-    print("[error] handler failed: %r" % getattr(ctx, "error", None), flush=True)
+    import traceback
+    err = getattr(ctx, "error", None)
+    print("[error] handler failed: %r" % err, flush=True)
+    if err is not None:
+        try:
+            tb = "".join(traceback.format_exception(type(err), err,
+                                                    err.__traceback__))
+            print("[error] traceback:\n%s" % tb[-2000:], flush=True)
+        except Exception:
+            pass
     try:
         msg = getattr(update, "effective_message", None) if update else None
         if msg:
@@ -208,7 +220,7 @@ async def _log_mirror(runner):
                             if re.search(pat, src)]
                         print("[mirror] %s SIG imports=%s feats=%s"
                               % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
-                        if not feats:
+                        if not feats and os.environ.get("DEBUG_MIRROR") == "1":
                             seg = src.splitlines()[520:720]
                             for i, line in enumerate(seg):
                                 line = _TOK_RE.sub("[token]", line)
@@ -317,7 +329,8 @@ async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
     app.bot_data["boot_ts"] = time.time()
-    asyncio.create_task(_user_net_diag(app))
+    if os.environ.get("DIAG") == "1":
+        asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
     asyncio.create_task(_restore_sites(app))
     db.set_bot(app.bot)
@@ -338,7 +351,7 @@ async def post_init(app: Application):
     webapp.router.add_get("/", _health)
     webapp.router.add_get("/health", _health)
     webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
-    webapp.router.add_get("/s/{uid}/{secret}", _site_serve)
+    webapp.router.add_route("*", "/s/{uid}/{secret}", _site_serve)
     webapp.router.add_route("*", "/s/{uid}/{secret}/{tail:.*}", _site_serve)
     webapp["php_sites"] = sites.PhpSites()
     webapp["db"] = app.bot_data["db"]
@@ -450,7 +463,8 @@ async def post_shutdown(app: Application):
 
 def main():
     import threading
-    threading.Thread(target=_net_diag, daemon=True).start()
+    if os.environ.get("DIAG") == "1":
+        threading.Thread(target=_net_diag, daemon=True).start()
     db = DB()
     app = Application.builder().token(config.BOT_TOKEN).build()
 
@@ -480,7 +494,8 @@ def main():
                                    handlers_user.on_document), group=1)
     app.add_error_handler(_on_error)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback,
-                                         pattern=r"^(sub|f|pro|own):"), group=1)
+                                         pattern=r"^(sub|f|pro|own|site|up):"),
+                    group=1)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback_admin,
                                          pattern=r"^(u|o):"), group=1)
 
