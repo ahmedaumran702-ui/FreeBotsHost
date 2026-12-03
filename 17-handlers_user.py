@@ -16,7 +16,8 @@ import config
 import sites
 import util
 from handlers_owner import new_user_card, referral_reward
-from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST, INVITE_REWARD
+from db import (DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST,
+                INVITE_REWARD, SITE_COST)
 
 TOKEN_RE = r"^\d{5,}:[A-Za-z0-9_-]{30,}$"
 TOKEN_IN_FILE_RE = r"\d{5,}:[A-Za-z0-9_-]{30,}"
@@ -30,11 +31,13 @@ def _runner(ctx):
     return ctx.bot_data["runner"]
 
 
-ABOUT_TEXT = ("بوت استضافة بوتات تليجرام.\n"
+ABOUT_TEXT = ("بوت استضافة بوتات ومواقع تليجرام.\n"
               "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n\n"
-              "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا.\n"
-              "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا.\n\n"
+              "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
+              "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.\n\n"
               "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها في ملفاتي وتشغّلها بنفسك.\n"
+              "وكمان ارفع موقع جاهز (zip فيه index.html أو ملف HTML واحد) وتاخد رابط شغال.\n"
+              "رفع البوت 5 نقاط، ورفع الموقع 10 نقاط.\n"
               "للمساعدة كلم صاحب البوت.")
 
 
@@ -109,7 +112,10 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db, runner = _db(ctx), _runner(ctx)
     uid = update.effective_user.id
     u = db.user(uid)
-    if not u or u.get("blocked"):
+    if not u:
+        await update.message.reply_text("ابعت /start الأول عشان نفتح حسابك.")
+        return
+    if u.get("blocked"):
         return
     if db.state["settings"].get("maintenance") and not db.is_admin(uid):
         await update.message.reply_text(
@@ -206,7 +212,8 @@ async def _syntax_check(path, lang):
 
 async def _sites_section(update, ctx, db, uid, u):
     """Website section: list of the user's sites with links and controls."""
-    max_sites, max_bytes = sites.limits(db.pro_active(u) or db.is_owner(uid))
+    is_pro = db.pro_active(u) or db.is_owner(uid)
+    max_sites, max_bytes = sites.limits(is_pro)
     own = u.get("sites", [])
     rows = []
     blocks = []
@@ -215,20 +222,29 @@ async def _sites_section(update, ctx, db, uid, u):
         blocks.append("%s (%s)\n%s" % (s["name"],
                                         "PHP" if s["kind"] == "php" else "HTML",
                                         link))
-        rows.append([InlineKeyboardButton("حذف: %s" % s["name"][:20],
-                                          callback_data="site:del:%s" % s["id"])])
+        rows.append([InlineKeyboardButton("فتح: %s" % s["name"][:18], url=link)])
+        row = []
+        try:
+            row.append(InlineKeyboardButton("نسخ الرابط",
+                                            copy_text=CopyTextButton(text=link)))
+        except (TypeError, NameError):
+            row.append(InlineKeyboardButton("نسخ الرابط",
+                                            callback_data="site:link:%s" % s["id"]))
+        row.append(InlineKeyboardButton("حذف: %s" % s["name"][:14],
+                                        callback_data="site:del:%s" % s["id"]))
+        rows.append(row)
     if len(own) < max_sites:
         rows.insert(0, [InlineKeyboardButton("رفع موقع جديد",
                                              callback_data="site:new")])
+    cost = "رفع الموقع بيكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
     if blocks:
-        txt = ("مواقعك (%d من %d):\n\n%s\n\n"
-               "ارفع ملف zip فيه index.html، أو ملف HTML واحد."
-               % (len(own), max_sites, "\n\n".join(blocks)))
+        txt = ("مواقعك (%d من %d):\n\n%s\n\n%s"
+               % (len(own), max_sites, "\n\n".join(blocks), cost))
     else:
         txt = ("مفيش مواقع لسه. اضغط رفع موقع جديد.\n\n"
                "ارفع ملف zip فيه index.html، أو ملف HTML واحد.\n"
-               "الحد: %d موقع وحجم حتى %d ميجا."
-               % (max_sites, max_bytes // 1048576))
+               "الحد: %d موقع وحجم حتى %d ميجا.\n%s"
+               % (max_sites, max_bytes // 1048576, cost))
     await update.message.reply_text(txt, reply_markup=util.section_kb())
     if rows:
         await update.message.reply_text("التحكم:",
@@ -243,21 +259,35 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         await update.message.reply_text(
             "ابعت الموقع كملف zip أو ملف HTML واحد.")
         return
-    ok, msg = sites.validate_upload(u, db.pro_active(u) or db.is_owner(uid),
-                                    doc.file_size)
+    is_pro = db.pro_active(u) or db.is_owner(uid)
+    max_bytes = sites.limits(is_pro)[1]
+    ok, msg = sites.validate_upload(u, is_pro, doc.file_size)
     if not ok:
         await update.message.reply_text(msg)
+        return
+    if not db.is_owner(uid) and u.get("points", 0) < SITE_COST:
+        await update.message.reply_text(
+            "رصيدك مش كفاية: رفع الموقع بيكلّف %d نقطة ومعاك %d.\n"
+            "جمّع نقاط من الهدية اليومية أو من رابط الدعوة بتاعك."
+            % (SITE_COST, u.get("points", 0)))
         return
     status = await update.message.reply_text("برفع الموقع...")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
     name = fname.rsplit(".", 1)[0]
     try:
         if low.endswith(".zip"):
-            site = sites.install_site(db.state, u, uid, path, name, doc.file_size)
+            site = sites.install_site(db.state, u, uid, path, name,
+                                      doc.file_size, max_bytes)
         else:
             site = sites.install_html(db.state, u, uid, path, name, doc.file_size)
     except Exception as e:
         await status.edit_text("الملف مش صالح كموقع: %s" % str(e)[:120])
+        return
+    if not sites.has_index(uid, site):
+        sites.remove_site(u, uid, site["id"])
+        await status.edit_text(
+            "الملف مرفوع بس مفيهوش index.html ولا index.php، فالموقع مش هيفتح.\n"
+            "ضيف index.html في أول المجلد وارفع تاني. ماتخصمش منك نقاط.")
         return
     backup_path = path
     if not low.endswith(".zip"):
@@ -273,6 +303,10 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         site["zip_file_id"] = sent.document.file_id
     except Exception as e:
         print("[sites] backup failed: %r" % e, flush=True)
+    cost_note = ""
+    if not db.is_owner(uid):
+        u["points"] = u.get("points", 0) - SITE_COST
+        cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (SITE_COST, u["points"])
     db.mark()
     link = sites.public_url(uid, site)
     share = "https://t.me/share/url?url=%s&text=%s" % (
@@ -280,8 +314,9 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("فتح الموقع", url=link)],
                                [InlineKeyboardButton("مشاركة الرابط", url=share)]])
     await status.edit_text(
-        "الموقع اترفع واشتغل.\nالنوع: %s\nالرابط:\n%s"
-        % ("PHP" if site["kind"] == "php" else "HTML", link), reply_markup=kb)
+        "الموقع اترفع واشتغل.\nالنوع: %s\nالرابط:\n%s%s"
+        % ("PHP" if site["kind"] == "php" else "HTML", link, cost_note),
+        reply_markup=kb)
 
 
 async def send_files_list(msg, db, runner, uid, u):
@@ -346,7 +381,10 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db, runner = _db(ctx), _runner(ctx)
     uid = update.effective_user.id
     u = db.user(uid)
-    if not u or u.get("blocked"):
+    if not u:
+        await update.message.reply_text("ابعت /start الأول عشان نفتح حسابك.")
+        return
+    if u.get("blocked"):
         return
     if (db.state["settings"].get("maintenance")
             and not db.is_admin(uid)):
@@ -359,6 +397,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ua = ctx.user_data.pop("user_await", None)
     if ua and ua[0] == "token":
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
+        return
+    if ua and ua[0] == "site":
+        ctx.user_data["user_await"] = ("site", 0)
+        await update.message.reply_text(
+            "عشان ترفع الموقع ابعت الملف نفسه (zip أو HTML) كـ Document.",
+            reply_markup=util.section_kb())
         return
 
     if text == util.BTN_BACK:
@@ -381,8 +425,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if text == util.BTN_UPLOAD:
         await update.message.reply_text(
             "عايز ترفع إيه؟\n\n"
-            "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من ملفاتي.\n"
-            "موقع: ملف zip فيه index.html أو ملف HTML واحد، وهيديك رابط جاهز.",
+            "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من ملفاتي (5 نقاط).\n"
+            "موقع: ملف zip فيه index.html أو ملف HTML واحد، وهيديك رابط جاهز (10 نقاط).",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("رفع بوت", callback_data="up:bot"),
                 InlineKeyboardButton("رفع موقع", callback_data="site:new")]]))
@@ -400,10 +444,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "الاسم: %s\nالرقم (ID): <code>%d</code>\nالخطة: %s\n"
             "النقاط: %d\n"
             "الملفات: %d / %s (شغالة دلوقتي: %d)\n"
+            "المواقع: %d\n"
             "دعوت: %d\nرابط دعوتك: https://t.me/%s?start=%d"
             % (u["name"], uid, util.fmt_plan(db, u), u.get("points", 0),
                len(u["files"]),
                ("∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)), running,
+               len(u.get("sites", [])),
                u.get("refs", 0), me.username, uid),
             parse_mode="HTML", reply_markup=util.section_kb())
     elif text == util.BTN_INVITE:
@@ -432,8 +478,13 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("اشتراك Pro",
                                         reply_markup=util.section_kb())
         await update.message.reply_text(
-            "خطة Pro: ملفات غير محدودة وحجم حتى 20 ميجا.\nاختار خطة اللغة اللي عايزها:",
+            "خطة Pro: ملفات غير محدودة وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.\n"
+            "اختار خطة اللغة اللي عايزها:",
             reply_markup=kb)
+    elif not db.is_admin(uid):
+        await update.message.reply_text(
+            "مش فاهم الطلب. اختار من القايمة تحت، أو ابعت /start لو القايمة مش ظاهرة.",
+            reply_markup=util.main_menu(False))
 
 
 async def _gift(update, db, u):
