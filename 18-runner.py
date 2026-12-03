@@ -5,6 +5,7 @@ own log and its own optional BOT_TOKEN environment value.
 """
 import asyncio
 import os
+import re
 import resource
 import time
 
@@ -33,6 +34,19 @@ def _limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024,) * 2)
 
 
+_TOKEN_RE = re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b")
+
+
+def extract_token(path):
+    """Find a Telegram bot token inside an uploaded file (private, server-side only)."""
+    try:
+        with open(path, "r", errors="ignore") as f:
+            m = _TOKEN_RE.search(f.read(300000))
+            return m.group(0) if m else None
+    except OSError:
+        return None
+
+
 class Proc:
     def __init__(self, uid, fname):
         self.uid = uid
@@ -43,6 +57,9 @@ class Proc:
         self.restarts = []          # timestamps of recent restarts
         self.started_at = 0
         self.token = None
+        self.wh = False
+        self.wh_secret = ""
+        self.wh_port = 0
 
 
 class Runner:
@@ -99,7 +116,7 @@ class Runner:
         return os.path.join(config.USERS_DIR, str(uid),
                             ".stop_" + fname.replace("/", "_"))
 
-    async def _spawn(self, uid, fname, path, lang, token, udir):
+    async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None):
         import shlex
         n = _alloc_num(uid)
         _CURRENT_UID[0] = uid
@@ -118,8 +135,11 @@ class Runner:
         # Signals to the setuid'd child are refused by this container (EPERM), so
         # the child runs under a same-uid shell shim that watches a stop-flag file
         # and kills its own child when the flag appears. No signals from us needed.
-        inner = " ".join(shlex.quote(c) for c in
-                         (["python3", "-u", path] if lang == "python" else ["php", path]))
+        if wh_port:
+            inner_cmd = ["php", "-S", "127.0.0.1:%d" % wh_port, "-t", udir]
+        else:
+            inner_cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
+        inner = " ".join(shlex.quote(c) for c in inner_cmd)
         shim = ("%s & c=$!; while kill -0 $c 2>/dev/null; do "
                 "[ -f %s ] && kill $c 2>/dev/null; sleep 0.3; done; wait $c; exit $?"
                 % (inner, shlex.quote(self.flag_path(uid, fname))))
@@ -193,6 +213,63 @@ class Runner:
                 proc.returncode, tail[-1200:])
         return False, "مش قادر أشغّل الملف."
 
+    async def set_webhook(self, token, url):
+        import aiohttp
+        api = "https://api.telegram.org/bot%s/setWebhook" % token
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.post(api, json={"url": url}) as r:
+                    d = await r.json()
+                    return bool(d.get("ok")), str(d.get("description", ""))
+        except Exception as e:
+            return False, repr(e)
+
+    async def delete_webhook(self, token):
+        import aiohttp
+        api = "https://api.telegram.org/bot%s/deleteWebhook" % token
+        try:
+            async with aiohttp.ClientSession() as s:
+                await s.post(api)
+        except Exception:
+            pass
+
+    async def start_webhook(self, uid, fname, path, token):
+        import secrets
+        if self.is_running(uid, fname):
+            return False, "الملف شغال بالفعل"
+        base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+        if not base:
+            return False, "مش قادر أحدد رابط السيرفر العام."
+        if self.running_count() >= config.MAX_RUNNING:
+            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        udir = path.rsplit("/", 1)[0]
+        key = self._key(uid, fname)
+        p = self.procs.get(key) or Proc(uid, fname)
+        p.token = token
+        p.wh = True
+        p.wh_secret = secrets.token_hex(8)
+        p.wh_port = 8700 + (abs(hash(key)) % 500)
+        self.procs[key] = p
+        try:
+            proc = await self._spawn(uid, fname, path, "php", token, udir,
+                                     wh_port=p.wh_port)
+        except Exception as e:
+            p.wh = False
+            return False, "مش قادر أشغّل سيرفر PHP: %s" % e
+        p.proc, p.stopping, p.started_at = proc, False, time.time()
+        if p.monitor is None or p.monitor.done():
+            p.monitor = asyncio.ensure_future(self._watch(p))
+        await asyncio.sleep(2)
+        if proc.returncode is not None:
+            p.stopping = True
+            tail = self.tail_log(uid, fname, lines=20)
+            return False, "سيرفر PHP مات فور التشغيل. آخر سطور:\n%s" % tail[-800:]
+        url = "%s/wh/%s/%s/%s" % (base, uid, fname, p.wh_secret)
+        ok, desc = await self.set_webhook(token, url)
+        if not ok:
+            return False, "شغّلت سيرفر PHP بس تليجرام رفض تسجيل الـ webhook: %s" % desc
+        return True, "شغال كـ webhook"
+
     async def stop(self, uid, fname):
         p = self.procs.get(self._key(uid, fname))
         if not p or not p.proc or p.proc.returncode is not None:
@@ -202,6 +279,9 @@ class Runner:
             open(self.flag_path(uid, fname), "w").close()
         except OSError as e:
             print("[runner] stop flag %s/%s: %r" % (uid, fname, e), flush=True)
+        if p.wh and p.token:
+            asyncio.ensure_future(self.delete_webhook(p.token))
+        p.wh = False
         try:
             await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=6)
             return True, "اتوقف"
