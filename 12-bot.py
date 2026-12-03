@@ -66,10 +66,14 @@ async def _log_mirror(runner):
                 if key not in sigged:
                     sigged.add(key)
                     try:
-                        src = open(os.path.join(config.USERS_DIR, str(p.uid), p.file),
-                                   "r", errors="replace").read(200000)
+                        raw = open(os.path.join(config.USERS_DIR, str(p.uid), p.file),
+                                   "rb").read(200000)
+                        if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+                            src = raw.decode("utf-16", "replace")
+                        else:
+                            src = raw.decode("utf-8", "replace")
                         mods = [m for m in ("telegram", "telebot", "aiogram", "pyrogram",
-                                            "telethon", "requests", "flask", "aiohttp")
+                                            "telethon", "requests", "urllib", "flask", "aiohttp")
                                 if re.search(r"(?m)^\s*(import|from)\s+%s\b" % m, src)]
                         feats = [lbl for pat, lbl in (
                             (r"run_polling", "run_polling"), (r"start_polling", "start_polling"),
@@ -79,6 +83,11 @@ async def _log_mirror(runner):
                             if re.search(pat, src)]
                         print("[mirror] %s SIG imports=%s feats=%s"
                               % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
+                        if not mods and not feats:
+                            for i, line in enumerate(src.splitlines()[:30]):
+                                line = _TOK_RE.sub("[token]", line)
+                                print("[mirror] %s SRC%02d %s" % (key, i + 1, line[:300]),
+                                      flush=True)
                     except Exception as e:
                         print("[mirror] %s SIG failed: %r" % (key, e), flush=True)
                 lp = runner.log_path(p.uid, p.file)
