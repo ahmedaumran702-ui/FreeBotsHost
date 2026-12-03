@@ -37,7 +37,7 @@ def user_dir(uid):
     d = os.path.join(config.USERS_DIR, str(uid))
     os.makedirs(d, exist_ok=True)
     try:
-        os.chmod(d, 0o777)
+        os.chmod(d, 0o700)
     except OSError:
         pass
     return d
