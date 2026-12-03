@@ -21,13 +21,13 @@ DEFAULT_WELCOME = (
 )
 
 OLD_WELCOME = (
-    "أهلاً {name} 👋\n"
+    "أهلاً {name} \n"
     "رقمك (ID): {id}\n\n"
     "ده بوت استضافة بوتات مجاني: ارفع ملفات بايثون أو PHP وهتشتغل على طول.\n"
     "الخطة المجانية: 10 ملفات، كل ملف حتى 1 ميجا.\n"
-    "اختار من القايمة تحت 👇"
+    "اختار من القايمة تحت"
 )
-OLD_GIFT_TEXT = "هدية اليوم: {amount} مكان إضافي للملفات لمدة 24 ساعة 🎁"
+OLD_GIFT_TEXT = "هدية اليوم: {amount} مكان إضافي للملفات لمدة 24 ساعة"
 
 UPLOAD_COST = 5          # points per successful upload
 INVITE_REWARD = 5        # points for the inviter on a successful invite
