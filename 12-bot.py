@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 
 from aiohttp import web
 from telegram import BotCommand, BotCommandScopeChat, Update
@@ -52,12 +53,34 @@ async def _health(request):
 
 
 
+_TOK_RE = re.compile(r"\d{6,10}:[A-Za-z0-9_-]{30,}")
+
+
 async def _log_mirror(runner):
     offsets = {}
+    sigged = set()
     while True:
         await asyncio.sleep(20)
         for key, p in list(runner.procs.items()):
             try:
+                if key not in sigged:
+                    sigged.add(key)
+                    try:
+                        src = open(os.path.join(config.USERS_DIR, str(p.uid), p.file),
+                                   "r", errors="replace").read(200000)
+                        mods = [m for m in ("telegram", "telebot", "aiogram", "pyrogram",
+                                            "telethon", "requests", "flask", "aiohttp")
+                                if re.search(r"(?m)^\s*(import|from)\s+%s\b" % m, src)]
+                        feats = [lbl for pat, lbl in (
+                            (r"run_polling", "run_polling"), (r"start_polling", "start_polling"),
+                            (r"\.polling\(", "telebot.polling"), (r"input\(", "input()"),
+                            (r"setWebhook|set_webhook", "webhook"), (r"TelegramClient", "TelegramClient"),
+                            (r"Application\.builder", "ptb-app"), (r"Bot\(", "Bot()"))
+                            if re.search(pat, src)]
+                        print("[mirror] %s SIG imports=%s feats=%s"
+                              % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
+                    except Exception as e:
+                        print("[mirror] %s SIG failed: %r" % (key, e), flush=True)
                 lp = runner.log_path(p.uid, p.file)
                 if not os.path.exists(lp):
                     continue
@@ -71,6 +94,7 @@ async def _log_mirror(runner):
                         data = f.read(min(size - off, 4000))
                     offsets[key] = size
                     for line in data.rstrip().splitlines()[-25:]:
+                        line = _TOK_RE.sub("[token]", line)
                         print("[mirror] %s | %s" % (key, line[:400]), flush=True)
             except Exception:
                 pass
