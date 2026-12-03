@@ -72,6 +72,7 @@ def panel_kb(db):
                               callback_data="o:notify"),
          InlineKeyboardButton("صيانة: %s" % ("شغالة" if s["maintenance"] else "متوقفة"),
                               callback_data="o:maint")],
+        [InlineKeyboardButton("تعديل نص الصيانة", callback_data="o:mainttext")],
     ])
 
 
@@ -129,6 +130,10 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.state["settings"]["welcome"] = text
         db.mark()
         await update.message.reply_text("رسالة الترحيب اتحدّثت.")
+    elif awaiting == "maint_text" and is_owner:
+        db.state["settings"]["maintenance_text"] = text
+        db.mark()
+        await update.message.reply_text("نص رسالة الصيانة اتحدّث.")
     elif awaiting == "user_search":
         q = text.lstrip("@").lower()
         rows = []
