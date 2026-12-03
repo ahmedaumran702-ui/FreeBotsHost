@@ -25,11 +25,14 @@ async def new_user_card(bot, db, uid, u, ref_by=None):
         InlineKeyboardButton("فعّل Pro", callback_data="u:pro:%d" % uid),
         InlineKeyboardButton("حظر", callback_data="u:block:%d" % uid)],
         [InlineKeyboardButton("ملفاته", callback_data="u:files:%d" % uid)]])
+    import html as _html
     try:
         await bot.send_message(
             owner,
             "مستخدم جديد!\nالاسم: %s\nاليوزر: @%s\nالرقم: <code>%d</code>%s"
-            % (u["name"], u.get("username") or "—", uid, ref_txt),
+            % (_html.escape(str(u["name"]), quote=False),
+               _html.escape(str(u.get("username") or "—"), quote=False),
+               uid, ref_txt),
             parse_mode="HTML", reply_markup=kb)
     except Exception as e:
         print("[owner] notify failed: %r" % e, flush=True)
