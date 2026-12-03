@@ -48,13 +48,18 @@ def validate_upload(u, is_pro, size):
     return True, ""
 
 
-def _extract(zip_path, dest):
+def _extract(zip_path, dest, max_bytes=None):
     with zipfile.ZipFile(zip_path) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
+        total = 0
         for n in names:
             parts = n.split("/")
             if n.startswith("/") or ".." in parts or ":" in parts[0]:
                 raise ValueError("bad path in zip")
+            total += z.getinfo(n).file_size
+        if max_bytes and total > max_bytes:
+            raise ValueError("المحتوى بعد فك الضغط أكبر من المسموح (%d ميجا)"
+                             % (max_bytes // 1048576))
         z.extractall(dest)
     entries = os.listdir(dest)
     if len(entries) == 1 and os.path.isdir(os.path.join(dest, entries[0])):
@@ -65,7 +70,7 @@ def _extract(zip_path, dest):
     return names
 
 
-def install_site(state, u, uid, zip_path, display_name, size):
+def install_site(state, u, uid, zip_path, display_name, size, max_bytes=None):
     """Unpack an uploaded site zip into its own folder. Returns the site dict."""
     state["sites_counter"] = int(state.get("sites_counter", 0)) + 1
     sid = str(state["sites_counter"])
@@ -73,7 +78,7 @@ def install_site(state, u, uid, zip_path, display_name, size):
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     os.makedirs(dest, exist_ok=True)
-    names = _extract(zip_path, dest)
+    names = _extract(zip_path, dest, max_bytes)
     kind = "php" if any(n.lower().endswith(".php") for n in names) else "static"
     site = {
         "id": sid,
@@ -119,6 +124,15 @@ def restore_site(state, u, uid, site, zip_path):
         return True
     except Exception:
         return False
+
+
+def has_index(uid, site):
+    """A site only opens if it has something to serve at the root."""
+    dest = user_site_dir(uid, site["id"])
+    for name in ("index.html", "index.htm", "index.php"):
+        if os.path.isfile(os.path.join(dest, name)):
+            return True
+    return False
 
 
 def find_site(state, uid, secret):
@@ -211,17 +225,24 @@ async def serve(request, state, php_sites):
             url += "?" + request.query_string
         body = await request.read()
         headers = {}
-        ct = request.headers.get("Content-Type")
-        if ct:
-            headers["Content-Type"] = ct
+        for k, v in request.headers.items():
+            if k.lower() in ("host", "content-length", "connection",
+                             "accept-encoding"):
+                continue
+            headers[k] = v
         try:
             async with aiohttp.ClientSession() as s:
                 async with s.request(request.method, url, data=body or None,
                                      headers=headers,
                                      timeout=aiohttp.ClientTimeout(total=25)) as r:
                     out = await r.read()
-                    return web.Response(status=r.status, body=out,
-                                        content_type=r.content_type)
+                    resp = web.Response(status=r.status, body=out)
+                    for k, v in r.headers.items():
+                        if k.lower() in ("content-length", "transfer-encoding",
+                                         "connection", "content-encoding"):
+                            continue
+                        resp.headers[k] = v
+                    return resp
         except Exception as e:
             print("[sites] php proxy %s/%s: %r" % (uid, site["id"], e), flush=True)
             return web.Response(status=502, text="site error")
