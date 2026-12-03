@@ -51,6 +51,30 @@ async def _health(request):
     return web.Response(text="ok")
 
 
+
+async def _log_mirror(runner):
+    offsets = {}
+    while True:
+        await asyncio.sleep(20)
+        for key, p in list(runner.procs.items()):
+            try:
+                lp = runner.log_path(p.uid, p.file)
+                if not os.path.exists(lp):
+                    continue
+                size = os.path.getsize(lp)
+                off = offsets.get(key, 0)
+                if off > size:
+                    off = 0
+                if size > off:
+                    with open(lp, "r", errors="replace") as f:
+                        f.seek(off)
+                        data = f.read(min(size - off, 4000))
+                    offsets[key] = size
+                    for line in data.rstrip().splitlines()[-25:]:
+                        print("[mirror] %s | %s" % (key, line[:400]), flush=True)
+            except Exception:
+                pass
+
 async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
@@ -71,6 +95,7 @@ async def post_init(app: Application):
     site = web.TCPSite(wr, "0.0.0.0", config.PORT)
     await site.start()
     print("[bot] health on port %d" % config.PORT, flush=True)
+    asyncio.create_task(_log_mirror(runner))
 
     async def on_exit(uid, fname, code, still_running):
         u = db.user(uid)
