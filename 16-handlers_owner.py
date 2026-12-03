@@ -63,7 +63,11 @@ def panel_kb(db):
          InlineKeyboardButton("اسم البوت", callback_data="o:rename")],
         [InlineKeyboardButton("رسالة الترحيب", callback_data="o:welcome"),
          InlineKeyboardButton("الهدية اليومية", callback_data="o:gift")],
-        [InlineKeyboardButton("المشرفون", callback_data="o:admins")],
+        [InlineKeyboardButton("المشرفون", callback_data="o:admins"),
+         InlineKeyboardButton("المحظورون", callback_data="o:blocked")],
+        [InlineKeyboardButton("بحث عن مستخدم", callback_data="o:search"),
+         InlineKeyboardButton("إعادة تشغيل تلقائي: %s" % ("شغالة" if s.get("auto_restart", True) else "متوقفة"),
+                              callback_data="o:autorestart")],
         [InlineKeyboardButton("إشعارات الانضمام: %s" % ("شغالة" if s["join_notify"] else "متوقفة"),
                               callback_data="o:notify"),
          InlineKeyboardButton("صيانة: %s" % ("شغالة" if s["maintenance"] else "متوقفة"),
@@ -119,6 +123,22 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.state["settings"]["welcome"] = text
         db.mark()
         await update.message.reply_text("رسالة الترحيب اتحدّثت.")
+    elif awaiting == "user_search":
+        q = text.lstrip("@").lower()
+        rows = []
+        for k, x in db.state["users"].items():
+            if (q in k or q in (x.get("username") or "").lower()
+                    or q in (x.get("name") or "").lower()):
+                rows.append([InlineKeyboardButton(
+                    "%s (@%s) - %s" % (x["name"][:20], x.get("username") or "—", k),
+                    callback_data="u:card:%s" % k)])
+            if len(rows) >= 10:
+                break
+        if rows:
+            await update.message.reply_text("نتائج البحث:",
+                                            reply_markup=InlineKeyboardMarkup(rows))
+        else:
+            await update.message.reply_text("مفيش مستخدم مطابق لـ: %s" % text)
     elif awaiting == "rename" and is_owner:
         try:
             await ctx.bot.set_my_name(text)
