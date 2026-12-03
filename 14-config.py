@@ -19,4 +19,4 @@ PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
 MAX_RUNNING = 12                        # concurrent user bots on the free instance
 
 LANGS = {"py": "python", "php": "php"}
-LANG_LABEL = {"python": "بايثون 🐍", "php": "PHP 🐘"}
+LANG_LABEL = {"python": "بايثون", "php": "PHP"}
