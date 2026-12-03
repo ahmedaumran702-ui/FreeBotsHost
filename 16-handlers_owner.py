@@ -82,7 +82,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not db.is_admin(uid):
         return
-    text = (update.message.text or "").strip()
+    text = (update.message.text or "").strip().replace("\ufe0f", "")
     awaiting = ctx.user_data.pop("await", None)
 
     if text == util.BTN_PANEL:
