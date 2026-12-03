@@ -105,7 +105,13 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     text = (update.message.text or "").strip().replace("️", "")
     awaiting = ctx.user_data.pop("await", None)
 
+    if text == util.BTN_BACK:
+        await update.message.reply_text(
+            "القائمة الرئيسية 👇", reply_markup=util.main_menu(db.is_admin(uid)))
+        return
     if text == util.BTN_PANEL:
+        await update.message.reply_text("⚙️ لوحة التحكم",
+                                        reply_markup=util.section_kb())
         await show_panel(update.message, db)
         return
     if not awaiting:
