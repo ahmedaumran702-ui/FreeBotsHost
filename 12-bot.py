@@ -10,6 +10,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
 import callbacks
+import sites
 import config
 import handlers_owner
 import handlers_user
@@ -123,6 +124,40 @@ async def _wh_proxy(request):
     except Exception as e:
         print("[wh] proxy %s/%s failed: %r" % (uid, fname, e), flush=True)
         return web.Response(status=502, text="bot error")
+
+
+async def _site_serve(request):
+    """Serve a user website: static from disk, PHP through its local server."""
+    return await sites.serve(request, request.app["db"].state,
+                             request.app["php_sites"])
+
+
+async def _restore_sites(app):
+    """Sites live in /tmp; pull them back from the Telegram backup after a boot."""
+    await asyncio.sleep(15)
+    db = app.bot_data["db"]
+    for uid_s, u in list(db.state["users"].items()):
+        for site in u.get("sites", []):
+            if os.path.isdir(sites.user_site_dir(uid_s, site["id"])):
+                continue
+            fid = site.get("zip_file_id")
+            if not fid:
+                continue
+            try:
+                f = await app.bot.get_file(fid)
+                tmp = os.path.join(config.DATA_DIR,
+                                   "restore-%s-%s.zip" % (uid_s, site["id"]))
+                await f.download_to_drive(tmp)
+                ok = sites.restore_site(db.state, u, uid_s, site, tmp)
+                print("[sites] restored %s/%s ok=%s" % (uid_s, site["id"], ok),
+                      flush=True)
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            except Exception as e:
+                print("[sites] restore %s/%s failed: %r"
+                      % (uid_s, site["id"], e), flush=True)
 
 
 async def _health(request):
@@ -273,6 +308,7 @@ async def post_init(app: Application):
     app.bot_data["boot_ts"] = time.time()
     asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
+    asyncio.create_task(_restore_sites(app))
     db.set_bot(app.bot)
     await db.load()
     runner.auto_restart = db.state["settings"].get("auto_restart", True)
@@ -291,6 +327,10 @@ async def post_init(app: Application):
     webapp.router.add_get("/", _health)
     webapp.router.add_get("/health", _health)
     webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
+    webapp.router.add_get("/s/{uid}/{secret}", _site_serve)
+    webapp.router.add_route("*", "/s/{uid}/{secret}/{tail:.*}", _site_serve)
+    webapp["php_sites"] = sites.PhpSites()
+    webapp["db"] = app.bot_data["db"]
     webapp["runner"] = app.bot_data["runner"]
     wr = web.AppRunner(webapp)
     await wr.setup()
