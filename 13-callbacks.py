@@ -10,6 +10,7 @@ import util
 from handlers_owner import panel_kb
 from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME
 from handlers_user import _syntax_check, send_files_list
+from runner import extract_token
 
 DAYS = [(1, "يوم"), (2, "يومين"), (3, "3 أيام"), (10, "10 أيام"),
         (30, "شهر"), (60, "شهرين"), (365, "سنة"), (0, "دائم")]
@@ -126,8 +127,30 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                          meta.get("token"))
             meta["running"] = ok
             db.mark()
-            await q.message.reply_text("%s (%s)" % (msg, meta["name"]))
+            wh_kb = None
+            if not ok and meta["lang"] == "php" and "webhook" in msg:
+                wh_kb = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("شغّله كـ webhook",
+                                         callback_data="f:wh:%d" % idx)]])
+            await q.message.reply_text("%s (%s)" % (msg, meta["name"]),
+                                       reply_markup=wh_kb)
             await _show_file(q, db, runner, uid, u, idx)
+        elif act == "wh":
+            path = os.path.join(util.user_dir(uid), meta["name"])
+            token = meta.get("token") or extract_token(path)
+            if not token:
+                await q.message.reply_text(
+                    "مش لاقي توكن البوت جوه الملف. سجّل التوكن الأول من زرار "
+                    "تغيير التوكن وبعدين جرب تاني.")
+                return
+            ok, msg = await runner.start_webhook(uid, meta["name"], path, token)
+            if ok:
+                meta["running"] = True
+                meta["token"] = token
+                db.mark()
+            await q.message.reply_text("%s (%s)" % (msg, meta["name"]))
+            if ok:
+                await _show_file(q, db, runner, uid, u, idx)
         elif act == "dl":
             path = os.path.join(util.user_dir(uid), meta["name"])
             if os.path.exists(path):
