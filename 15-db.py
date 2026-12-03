@@ -11,13 +11,23 @@ import time
 
 import config
 
-DEFAULT_WELCOME = (
+WELCOME_V2 = (
     "أهلاً بيك يا {name} في بوت الاستضافة.\n"
     "خطتك الحالية: {plan}\n"
     "رصيدك: {points} نقطة\n\n"
     "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n"
     "من هنا تقدر ترفع ملفات بايثون أو PHP، تفحصها، وتشغّلها وتوقفها في أي وقت من قايمة ملفاتي.\n"
     "كل رفع ناجح بيكلّف 5 نقاط. تقدر تجمّع نقاط من الهدية اليومية ومن دعوة صحابك برابطك الخاص."
+)
+
+DEFAULT_WELCOME = (
+    "أهلاً بيك يا {name} في بوت الاستضافة.\n"
+    "خطتك الحالية: {plan}\n"
+    "رصيدك: {points} نقطة\n\n"
+    "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n"
+    "من هنا تقدر ترفع ملفات بايثون أو PHP، تفحصها، وتشغّلها وتوقفها في أي وقت من قايمة ملفاتي.\n"
+    "وكمان تقدر ترفع موقع جاهز (HTML أو PHP) وتاخد رابط شغال من زرار مواقعي.\n"
+    "رفع البوت بيكلّف 5 نقاط، ورفع الموقع بيكلّف 10 نقاط. تقدر تجمّع نقاط من الهدية اليومية ومن دعوة صحابك برابطك الخاص."
 )
 
 OLD_WELCOME = (
@@ -29,7 +39,8 @@ OLD_WELCOME = (
 )
 OLD_GIFT_TEXT = "هدية اليوم: {amount} مكان إضافي للملفات لمدة 24 ساعة"
 
-UPLOAD_COST = 5          # points per successful upload
+UPLOAD_COST = 5          # points per successful bot-file upload
+SITE_COST = 10           # points per successful website upload
 INVITE_REWARD = 5        # points for the inviter on a successful invite
 START_POINTS = 50        # starting balance for every new user
 
@@ -70,7 +81,7 @@ class DB:
         self.state.update(st)
         self.state["settings"] = {**DEFAULTS, **st.get("settings", {})}
         # swap untouched old defaults that still carry emoji
-        if self.state["settings"].get("welcome") == OLD_WELCOME:
+        if self.state["settings"].get("welcome") in (OLD_WELCOME, WELCOME_V2):
             self.state["settings"]["welcome"] = DEFAULT_WELCOME
         if self.state["settings"].get("gift_text") == OLD_GIFT_TEXT:
             self.state["settings"]["gift_text"] = DEFAULTS["gift_text"]
