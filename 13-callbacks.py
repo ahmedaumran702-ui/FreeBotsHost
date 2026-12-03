@@ -220,6 +220,28 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await _show_files(q, db, runner, uid, u)
         return
 
+    # --- sites ---
+    if data.startswith("site:") and u:
+        import sites
+        parts_s = data.split(":")
+        act = parts_s[1] if len(parts_s) > 1 else ""
+        if act == "new":
+            ctx.user_data["user_await"] = ("site", 0)
+            await q.message.reply_text(
+                "ابعت ملف الموقع دلوقتي:\n"
+                "- ملف zip فيه index.html (وملفات CSS والصور معاه)، أو\n"
+                "- ملف HTML واحد.\n\n"
+                "لو الموقع PHP هيتشغل لوحده على السيرفر.")
+            return
+        if act == "del" and len(parts_s) == 3:
+            removed = sites.remove_site(u, uid, parts_s[2])
+            if removed:
+                db.mark()
+                await q.message.reply_text("الموقع %s اتمسح." % removed["name"])
+            else:
+                await q.message.reply_text("الموقع مش موجود.")
+            return
+
     # --- pro: user picks a language, gets the developer's contact ---
     if data.startswith("pro:lang:") and u:
         lang = data.split(":")[-1]
