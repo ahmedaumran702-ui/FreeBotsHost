@@ -13,6 +13,12 @@ BTN_INVITE = "رابط الدعوة"
 BTN_ACCOUNT = "حسابي"
 BTN_PANEL = "لوحة التحكم"
 BTN_TIPS = "نصائح"
+BTN_BACK = "🔙 رجوع"
+
+
+def section_kb():
+    """Minimal keyboard while inside a section: only a back button."""
+    return ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
 
 
 def main_menu(admin=False):
@@ -119,4 +125,4 @@ def fmt_plan(db, u):
     if db.pro_active(u):
         days = max(0, int((u["pro_until"] - time.time()) / 86400))
         return "Pro %s (باقي %d يوم)" % (config.LANG_LABEL.get(u.get("pro_lang"), ""), days)
-    return "مجانية"
+    return "الخطة المجانية"
