@@ -19,6 +19,11 @@ PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
 MAX_RUNNING = 10                        # concurrent user bots on the free instance
 MEM_GUARD_MB = 380                      # refuse new bots when user processes use more than this
 
+# The owner uploads without limits and is never charged points.
+OWNER_MAX_FILES = 2000
+OWNER_MAX_SITES = 200
+OWNER_MAX_BYTES = 20 * 1024 * 1024      # Telegram's own download ceiling
+
 SITE_FREE_MAX = 1
 SITE_PRO_MAX = 5
 SITE_FREE_BYTES = 3 * 1024 * 1024
