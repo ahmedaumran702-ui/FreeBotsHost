@@ -27,6 +27,7 @@ async def _grant(bot, db, uid, lang, days):
     u["plan"] = "pro"
     u["pro_lang"] = lang
     u["pro_until"] = 10**10 if days == 0 else int(time.time()) + days * 86400
+    u["pro_warned"] = False
     db.mark()
     label = "دائم" if days == 0 else dict(DAYS).get(days, "%d يوم" % days)
     try:
@@ -93,7 +94,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if missing:
             await q.message.reply_text("لسه مش مشترك في الكل:", reply_markup=util.join_kb(missing))
         else:
-            plan = "Pro" if db.pro_active(u) else "مجانية"
+            plan = "Pro" if db.pro_active(u) else "الخطة المجانية"
             try:
                 w = db.state["settings"]["welcome"].format(
                     name=q.from_user.first_name or "", id=uid,
