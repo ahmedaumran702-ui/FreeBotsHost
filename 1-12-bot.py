@@ -1,0 +1,508 @@
+import asyncio
+import os
+import json
+import re
+import time
+
+from aiohttp import web
+from telegram import BotCommand, BotCommandScopeChat, Update
+from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
+                          ContextTypes, MessageHandler, filters)
+
+import callbacks
+import sites
+import config
+import handlers_owner
+import handlers_user
+import util
+from db import DB
+from runner import Runner
+
+DESC_SHORT = ("استضف بوتاتك ومواقعك: بايثون وPHP ومواقع HTML. "
+              "خطة مجانية وخطة Pro.")
+DESC_LONG = ("استضافة بوتات تليجرام ومواقع - خطة مجانية وخطة Pro:\n"
+             "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
+             "وراجع سجلاتها من قايمة ملفاتي.\n"
+             "وكمان ارفع موقع جاهز (ملف zip فيه index.html أو ملف HTML واحد) "
+             "وهتاخد رابط شغال على طول من زرار مواقعي.\n"
+             "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
+             "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.")
+
+
+def _net_diag():
+    """One-shot network diagnosis at boot: measures raw urllib behaviour to
+    Telegram from inside the container (new connection per call vs one
+    persistent connection). Prints timings to the service logs."""
+    import http.client
+    import socket
+    import time
+    import urllib.request
+    time.sleep(8)
+    url = "https://api.telegram.org/"
+    t0 = time.time()
+    try:
+        infos = socket.getaddrinfo("api.telegram.org", 443)
+        addrs = sorted({i[4][0] for i in infos})
+        print("[netdiag] dns %.2fs addrs=%s" % (time.time() - t0, addrs),
+              flush=True)
+    except Exception as e:
+        print("[netdiag] dns FAIL %.1fs %r" % (time.time() - t0, e), flush=True)
+    for i in range(4):
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(url, timeout=70) as r:
+                r.read(16)
+            print("[netdiag] urlopen#%d ok %.1fs" % (i, time.time() - t0),
+                  flush=True)
+        except Exception as e:
+            print("[netdiag] urlopen#%d FAIL %.1fs %r"
+                  % (i, time.time() - t0, e), flush=True)
+        time.sleep(1)
+    try:
+        t0 = time.time()
+        conn = http.client.HTTPSConnection("api.telegram.org", 443,
+                                           timeout=70)
+        for i in range(4):
+            t1 = time.time()
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            resp.read(16)
+            print("[netdiag] keepalive#%d ok %.1fs (conn open +%.1fs)"
+                  % (i, time.time() - t1, time.time() - t0), flush=True)
+            time.sleep(1)
+        conn.close()
+    except Exception as e:
+        print("[netdiag] keepalive FAIL %r" % e, flush=True)
+    print("[netdiag] done", flush=True)
+
+
+async def refresh_commands(bot, owner):
+    base = [BotCommand("start", "تشغيل البوت"),
+            BotCommand("about", "عن البوت")]
+    await bot.set_my_commands(base)
+    if owner:
+        try:
+            await bot.set_my_commands(
+                base + [BotCommand("panel", "لوحة التحكم")],
+                scope=BotCommandScopeChat(owner))
+        except Exception as e:
+            print("[bot] owner scope commands failed: %r" % e, flush=True)
+
+
+async def cmd_claim(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    db = ctx.bot_data["db"]
+    if config.SETUP_SECRET and ctx.args and ctx.args[0] == config.SETUP_SECRET:
+        db.state["owner"] = update.effective_user.id
+        db.mark()
+        await db.save(force=True)
+        await refresh_commands(ctx.bot, update.effective_user.id)
+        await update.message.reply_text("إنت دلوقتي مالك البوت.")
+        await handlers_owner.show_panel(update.message, db)
+    else:
+        await update.message.reply_text("الرمز غلط.")
+
+
+async def _wh_proxy(request):
+    """Forward Telegram webhook calls to a user's PHP bot running locally."""
+    import aiohttp
+    runner = request.app["runner"]
+    uid = request.match_info["uid"]
+    fname = request.match_info["fname"]
+    secret = request.match_info["secret"]
+    p = runner.procs.get(runner._key(uid, fname))
+    if not p or not p.wh or not p.proc or p.proc.returncode is not None:
+        return web.Response(status=503, text="bot not running")
+    if secret != p.wh_secret:
+        return web.Response(status=403, text="forbidden")
+    body = await request.read()
+    url = "http://127.0.0.1:%d/%s" % (p.wh_port, fname)
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(url, data=body,
+                              headers={"Content-Type": request.headers.get(
+                                  "Content-Type", "application/json")},
+                              timeout=aiohttp.ClientTimeout(total=20)) as r:
+                out = await r.read()
+                return web.Response(status=r.status, body=out)
+    except Exception as e:
+        print("[wh] proxy %s/%s failed: %r" % (uid, fname, e), flush=True)
+        return web.Response(status=502, text="bot error")
+
+
+async def _on_error(update, ctx):
+    """Last line of defence: log the failure and always answer the user."""
+    import traceback
+    err = getattr(ctx, "error", None)
+    print("[error] handler failed: %r" % err, flush=True)
+    if err is not None:
+        try:
+            tb = "".join(traceback.format_exception(type(err), err,
+                                                    err.__traceback__))
+            print("[error] traceback:\n%s" % tb[-2000:], flush=True)
+        except Exception:
+            pass
+    try:
+        msg = getattr(update, "effective_message", None) if update else None
+        if msg:
+            await msg.reply_text("حصل خطأ غير متوقع، جرب تاني.")
+    except Exception:
+        pass
+
+
+async def _site_serve(request):
+    """Serve a user website: static from disk, PHP through its local server."""
+    return await sites.serve(request, request.app["db"].state,
+                             request.app["php_sites"])
+
+
+async def _restore_sites(app):
+    """Sites live in /tmp; pull them back from the Telegram backup after a boot."""
+    await asyncio.sleep(15)
+    db = app.bot_data["db"]
+    for uid_s, u in list(db.state["users"].items()):
+        for site in u.get("sites", []):
+            if os.path.isdir(sites.user_site_dir(uid_s, site["id"])):
+                continue
+            fid = site.get("zip_file_id")
+            if not fid:
+                continue
+            try:
+                f = await app.bot.get_file(fid)
+                tmp = os.path.join(config.DATA_DIR,
+                                   "restore-%s-%s.zip" % (uid_s, site["id"]))
+                await f.download_to_drive(tmp)
+                ok = sites.restore_site(db.state, u, uid_s, site, tmp)
+                print("[sites] restored %s/%s ok=%s" % (uid_s, site["id"], ok),
+                      flush=True)
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            except Exception as e:
+                print("[sites] restore %s/%s failed: %r"
+                      % (uid_s, site["id"], e), flush=True)
+
+
+async def _health(request):
+    return web.Response(text="ok")
+
+
+
+_TOK_RE = re.compile(r"\d{6,10}:[A-Za-z0-9_-]{30,}")
+
+
+async def _log_mirror(runner):
+    offsets = {}
+    sigged = set()
+    toks = {}
+    cycles = {}
+    while True:
+        await asyncio.sleep(20)
+        for key, p in list(runner.procs.items()):
+            try:
+                if key not in sigged:
+                    sigged.add(key)
+                    try:
+                        raw = open(os.path.join(config.USERS_DIR, str(p.uid), p.file),
+                                   "rb").read(200000)
+                        if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+                            src = raw.decode("utf-16", "replace")
+                        else:
+                            src = raw.decode("utf-8", "replace")
+                        mods = [m for m in ("telegram", "telebot", "aiogram", "pyrogram",
+                                            "telethon", "requests", "urllib", "flask", "aiohttp")
+                                if re.search(r"(?m)^\s*(import|from)\s+%s\b" % m, src)]
+                        feats = [lbl for pat, lbl in (
+                            (r"run_polling", "run_polling"), (r"start_polling", "start_polling"),
+                            (r"\.polling\(", "telebot.polling"), (r"input\(", "input()"),
+                            (r"setWebhook|set_webhook", "webhook"), (r"TelegramClient", "TelegramClient"),
+                            (r"Application\.builder", "ptb-app"), (r"Bot\(", "Bot()"))
+                            if re.search(pat, src)]
+                        print("[mirror] %s SIG imports=%s feats=%s"
+                              % (key, ",".join(mods) or "-", ",".join(feats) or "-"), flush=True)
+                        if not feats and os.environ.get("DEBUG_MIRROR") == "1":
+                            seg = src.splitlines()[520:720]
+                            for i, line in enumerate(seg):
+                                line = _TOK_RE.sub("[token]", line)
+                                print("[mirror] %s SRC%03d %s" % (key, i + 521, line[:300]),
+                                      flush=True)
+                        mtok = re.search(r"(\d{6,10}:[A-Za-z0-9_-]{30,})", src)
+                        if mtok:
+                            toks[key] = mtok.group(1)
+                    except Exception as e:
+                        print("[mirror] %s SIG failed: %r" % (key, e), flush=True)
+                lp = runner.log_path(p.uid, p.file)
+                if not os.path.exists(lp):
+                    continue
+                size = os.path.getsize(lp)
+                off = offsets.get(key, 0)
+                if off > size:
+                    off = 0
+                if size > off:
+                    with open(lp, "r", errors="replace") as f:
+                        f.seek(off)
+                        data = f.read(min(size - off, 4000))
+                    offsets[key] = size
+                    for line in data.rstrip().splitlines()[-25:]:
+                        line = _TOK_RE.sub("[token]", line)
+                        print("[mirror] %s | %s" % (key, line[:400]), flush=True)
+                cycles[key] = cycles.get(key, 0) + 1
+                if toks.get(key) and cycles[key] % 5 == 1:
+                    try:
+                        import urllib.request as _u
+                        with _u.urlopen("https://api.telegram.org/bot%s/getWebhookInfo"
+                                        % toks[key], timeout=8) as r:
+                            wi = json.loads(r.read().decode("utf-8", "replace")).get("result", {})
+                        print("[mirror] %s PENDING=%s last_err=%r"
+                              % (key, wi.get("pending_update_count"),
+                                 (wi.get("last_error_message") or "")[:200]), flush=True)
+                    except Exception as e:
+                        print("[mirror] %s PENDING check failed: %r" % (key, e), flush=True)
+            except Exception:
+                pass
+
+USERDIAG_SRC = r"""
+import os, socket, time, urllib.error, urllib.request
+def log(m): print("[userdiag] " + m, flush=True)
+log("uid=%d" % os.getuid())
+t0 = time.time()
+try:
+    log("dns %.2fs %s" % (time.time() - t0,
+        sorted({i[4][0] for i in socket.getaddrinfo("api.telegram.org", 443)})))
+except Exception as e:
+    log("dns FAIL %r" % e)
+for i in range(4):
+    t0 = time.time()
+    try:
+        req = urllib.request.Request("https://api.telegram.org/bot0:0/getMe",
+                                     data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read(50)
+        log("post#%d ok %.1fs" % (i, time.time() - t0))
+    except urllib.error.HTTPError as e:
+        e.read()
+        log("post#%d http%d %.1fs" % (i, e.code, time.time() - t0))
+    except Exception as e:
+        log("post#%d FAIL %.1fs %r" % (i, time.time() - t0, e))
+    time.sleep(1)
+log("done")
+"""
+
+
+async def _user_net_diag(app):
+    """Run the net-diag script as a real user process (setuid + limits +
+    shim) once per boot; it exits by itself. Passive: fake token, no polling."""
+    runner: Runner = app.bot_data["runner"]
+    await asyncio.sleep(12)
+    uid = 999999999
+    udir = util.user_dir(uid)
+    os.makedirs(udir, exist_ok=True)
+    path = os.path.join(udir, "netdiag.py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(USERDIAG_SRC)
+    ok, msg = await runner.start(uid, "netdiag.py", path, "python")
+    print("[bot] user netdiag start: %s %s" % (ok, msg), flush=True)
+
+
+
+
+async def _ytdlp_update():
+    """Best-effort: keep yt-dlp current for user download bots. YouTube
+    changes daily; an outdated extractor is the top cause of failures.
+    Never blocks boot; failures only log."""
+    import asyncio.subprocess
+    await asyncio.sleep(30)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "pip", "install", "-q", "--no-input", "-U", "yt-dlp",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(), 240)
+        tail = (out or b"").decode("utf-8", "replace").strip().splitlines()
+        print("[ytdlp] update rc=%s %s" % (proc.returncode,
+                                           tail[-1] if tail else ""), flush=True)
+    except Exception as e:
+        print("[ytdlp] update failed: %r" % e, flush=True)
+
+
+async def post_init(app: Application):
+    db: DB = app.bot_data["db"]
+    runner: Runner = app.bot_data["runner"]
+    app.bot_data["boot_ts"] = time.time()
+    if os.environ.get("DIAG") == "1":
+        asyncio.create_task(_user_net_diag(app))
+    asyncio.create_task(_ytdlp_update())
+    asyncio.create_task(_restore_sites(app))
+    db.set_bot(app.bot)
+    await db.load()
+    runner.auto_restart = db.state["settings"].get("auto_restart", True)
+    if not db.state.get("_gift5"):
+        db.state["settings"]["gift_amount"] = 5
+        db.state["_gift5"] = True
+        db.mark()
+    await refresh_commands(app.bot, db.state.get("owner"))
+    try:
+        await app.bot.set_my_short_description(DESC_SHORT)
+        await app.bot.set_my_description(DESC_LONG)
+    except Exception as e:
+        print("[bot] set description failed: %r" % e, flush=True)
+
+    webapp = web.Application()
+    webapp.router.add_get("/", _health)
+    webapp.router.add_get("/health", _health)
+    webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
+    webapp.router.add_route("*", "/s/{uid}/{secret}", _site_serve)
+    webapp.router.add_route("*", "/s/{uid}/{secret}/{tail:.*}", _site_serve)
+    webapp["php_sites"] = sites.PhpSites()
+    webapp["db"] = app.bot_data["db"]
+    webapp["runner"] = app.bot_data["runner"]
+    wr = web.AppRunner(webapp)
+    await wr.setup()
+    site = web.TCPSite(wr, "0.0.0.0", config.PORT)
+    await site.start()
+    print("[bot] health on port %d" % config.PORT, flush=True)
+    asyncio.create_task(_log_mirror(runner))
+
+    async def on_exit(uid, fname, code, still_running):
+        u = db.user(uid)
+        if u:
+            for m in u.get("files", []):
+                if m["name"] == fname:
+                    m["running"] = bool(still_running)
+            db.mark()
+    runner.on_exit = on_exit
+
+    async def save_loop():
+        while True:
+            await asyncio.sleep(20)
+            await db.save()
+            import time as _t
+            now = _t.time()
+            for k in list(db.state["users"].keys()):
+                runner.truncate_log(int(k))
+                u = db.state["users"].get(k)
+                if u and u.get("plan") == "pro" and u.get("pro_until"):
+                    until = u["pro_until"]
+                    if until <= now and until < 10 ** 10 - 1:
+                        # expired: back to free and stop their bots right away
+                        u["plan"] = "free"
+                        u["pro_lang"] = None
+                        u["pro_until"] = 0
+                        u["pro_warned"] = False
+                        db.mark()
+                        try:
+                            await runner.stop_all(int(k))
+                        except Exception as e:
+                            print("[pro] stop_all %s: %r" % (k, e), flush=True)
+                        for m in u.get("files", []):
+                            m["running"] = False
+                        db.mark()
+                        try:
+                            await app.bot.send_message(
+                                int(k), "انتهى اشتراك Pro بتاعك ورجعت للخطة المجانية.\n"
+                                        "البوتات اللي كانت شغالة اتوقفت تلقائيًا.\n"
+                                        "تقدر تجدّد في أي وقت من زرار اشتراك Pro.")
+                        except Exception:
+                            pass
+                    elif (until < 10 ** 10 - 1 and not u.get("pro_warned")
+                          and until - now <= 86400):
+                        # less than 24h left: warn once with the time left
+                        u["pro_warned"] = True
+                        db.mark()
+                        hrs = max(1, int((until - now) // 3600))
+                        try:
+                            await app.bot.send_message(
+                                int(k), "تنبيه: فاضل %d ساعة على انتهاء اشتراك Pro بتاعك.\n"
+                                        "لما ينتهي، البوتات بتاعتك هتتوقف تلقائيًا.\n"
+                                        "جدد قبل الميعاد عشان تفضل شغالة." % hrs)
+                        except Exception:
+                            pass
+    asyncio.ensure_future(save_loop())
+
+    async def resume():
+        await asyncio.sleep(5)
+        import util
+        for k, u in list(db.state["users"].items()):
+            if u.get("blocked"):
+                continue
+            uid = int(k)
+            wanted = [m for m in u.get("files", []) if m.get("running")]
+            if not wanted:
+                continue
+            try:
+                await util.ensure_files(app.bot, uid, u)
+                for m in wanted:
+                    path = os.path.join(util.user_dir(uid), m["name"])
+                    ok, _ = await runner.start(uid, m["name"], path, m["lang"],
+                                               m.get("token"))
+                    if not ok:
+                        m["running"] = False
+            except Exception as e:
+                print("[resume] %s failed: %r" % (k, e), flush=True)
+        owner = db.state.get("owner")
+        if owner:
+            try:
+                await app.bot.send_message(owner, "البوت اشتغل / اتعمله ريستارت. "
+                                           "الملفات اللي كانت شغالة رجعت تشتغل.")
+            except Exception:
+                pass
+    asyncio.ensure_future(resume())
+
+
+async def post_shutdown(app: Application):
+    runner: Runner = app.bot_data["runner"]
+    for p in list(runner.procs.values()):
+        if p.proc and p.proc.returncode is None:
+            p.stopping = True
+            try:
+                open(runner.flag_path(p.uid, p.file), "w").close()
+            except OSError:
+                pass
+    await app.bot_data["db"].save(force=True)
+
+
+def main():
+    import threading
+    if os.environ.get("DIAG") == "1":
+        threading.Thread(target=_net_diag, daemon=True).start()
+    db = DB()
+    app = Application.builder().token(config.BOT_TOKEN).build()
+
+    async def notify(uid, text):
+        try:
+            await app.bot.send_message(uid, text)
+        except Exception:
+            pass
+
+    app.bot_data["db"] = db
+    app.bot_data["runner"] = Runner(notify)
+
+    app.add_handler(CommandHandler("start", handlers_user.cmd_start))
+    app.add_handler(CommandHandler("claim", cmd_claim))
+    app.add_handler(CommandHandler("about", handlers_user.cmd_about))
+
+    async def cmd_panel(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        db2 = ctx.bot_data["db"]
+        if db2.is_admin(update.effective_user.id):
+            await handlers_owner.show_panel(update.message, db2)
+    app.add_handler(CommandHandler("panel", cmd_panel))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
+                                   handlers_owner.owner_text), group=0)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
+                                   handlers_user.on_text), group=1)
+    app.add_handler(MessageHandler(filters.Document.ALL,
+                                   handlers_user.on_document), group=1)
+    app.add_error_handler(_on_error)
+    app.add_handler(CallbackQueryHandler(callbacks.on_callback,
+                                         pattern=r"^(sub|f|pro|own|site|up):"),
+                    group=1)
+    app.add_handler(CallbackQueryHandler(callbacks.on_callback_admin,
+                                         pattern=r"^(u|o):"), group=1)
+
+    app.post_init = post_init
+    app.post_shutdown = post_shutdown
+    app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()

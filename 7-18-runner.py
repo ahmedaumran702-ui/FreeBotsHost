@@ -1,0 +1,424 @@
+"""Runs each user's bot files as limited subprocesses, with auto-restart and logs.
+
+Processes are keyed per (user, file): each uploaded file runs on its own with its
+own log and its own optional BOT_TOKEN environment value.
+"""
+import asyncio
+import os
+import re
+import resource
+import time
+
+import config
+
+MAX_LOG = 200 * 1024
+_CURRENT_UID = [0]
+
+PIP_NAMES = {"telebot": "pyTelegramBotAPI", "PIL": "Pillow", "cv2": "opencv-python-headless",
+             "bs4": "beautifulsoup4", "yaml": "pyyaml", "Crypto": "pycryptodome",
+             "sklearn": "scikit-learn", "dotenv": "python-dotenv"}
+
+
+def _alloc_num(uid):
+    return 20000 + (int(uid) % 40000)
+
+
+def _limits_for(uid):
+    """Build the setuid/limits hook for one specific user.
+
+    Built per spawn so two starts running at the same time can never hand a
+    child the wrong uid through a shared global.
+    """
+    n = _alloc_num(uid)
+
+    def _apply():
+        os.setgid(n)
+        os.setuid(n)
+        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
+        resource.setrlimit(resource.RLIMIT_CPU, (3600,) * 2)
+        resource.setrlimit(resource.RLIMIT_NPROC, (64,) * 2)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (128,) * 2)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (50 * 1024 * 1024,) * 2)
+
+    return _apply
+
+
+_TOKEN_RE = re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b")
+
+
+def extract_token(path):
+    """Find a Telegram bot token inside an uploaded file (private, server-side only)."""
+    try:
+        with open(path, "r", errors="ignore") as f:
+            m = _TOKEN_RE.search(f.read(300000))
+            return m.group(0) if m else None
+    except OSError:
+        return None
+
+
+class Proc:
+    def __init__(self, uid, fname):
+        self.uid = uid
+        self.file = fname
+        self.proc = None
+        self.monitor = None
+        self.stopping = False
+        self.restarts = []          # timestamps of recent restarts
+        self.started_at = 0
+        self.token = None
+        self.wh = False
+        self.wh_secret = ""
+        self.wh_port = 0
+
+
+class Runner:
+    def __init__(self, notify):
+        self.auto_restart = True
+        self.procs = {}             # "uid|file" -> Proc
+        self.notify = notify        # async func(uid, text)
+        self.on_exit = None         # async func(uid, fname, code, still_running)
+
+    @staticmethod
+    def _key(uid, fname):
+        return "%s|%s" % (uid, fname)
+
+    def running_count(self):
+        return sum(1 for p in self.procs.values() if p.proc and p.proc.returncode is None)
+
+    def is_running(self, uid, fname=None):
+        if fname is None:
+            return any(p.uid == uid and p.proc and p.proc.returncode is None
+                       for p in self.procs.values())
+        p = self.procs.get(self._key(uid, fname))
+        return bool(p and p.proc and p.proc.returncode is None)
+
+    def uptime(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
+        if p and p.proc and p.proc.returncode is None and p.started_at:
+            return int(time.time() - p.started_at)
+        return 0
+
+    def log_path(self, uid, fname):
+        safe = fname.replace("/", "_").replace("\\", "_")
+        return os.path.join(config.USERS_DIR, str(uid), "run_%s.log" % safe)
+
+    def proc_mem_mb(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
+        if not p or not p.proc or p.proc.returncode is not None:
+            return 0.0
+        pids = [p.proc.pid]
+        try:
+            with open("/proc/%d/task/%d/children" % (p.proc.pid, p.proc.pid)) as f:
+                pids += [int(x) for x in f.read().split()]
+        except (OSError, ValueError):
+            pass
+        pages = 0
+        for pid in pids:
+            try:
+                with open("/proc/%d/statm" % pid) as f:
+                    pages += int(f.read().split()[1])
+            except (OSError, ValueError, IndexError):
+                pass
+        return round(pages * 4096 / 1048576, 1)
+
+    def total_mem_mb(self):
+        total = 0.0
+        for p in list(self.procs.values()):
+            if p.proc and p.proc.returncode is None:
+                total += self.proc_mem_mb(p.uid, p.file)
+        return round(total, 1)
+
+    def flag_path(self, uid, fname):
+        return os.path.join(config.USERS_DIR, str(uid),
+                            ".stop_" + fname.replace("/", "_"))
+
+    async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None):
+        import shlex
+        n = _alloc_num(uid)
+        for root, _dirs, files in os.walk(udir):
+            os.chown(root, n, n)
+            os.chmod(root, 0o700)
+            for fn in files:
+                fp = os.path.join(root, fn)
+                os.chown(fp, n, n)
+                os.chmod(fp, 0o600)
+        try:
+            os.remove(self.flag_path(uid, fname))
+        except OSError:
+            pass
+        log = open(self.log_path(uid, fname), "ab", buffering=0)
+        # Signals to the setuid'd child are refused by this container (EPERM), so
+        # the child runs under a same-uid shell shim that watches a stop-flag file
+        # and kills its own child when the flag appears. No signals from us needed.
+        if wh_port:
+            inner_cmd = ["php", "-S", "127.0.0.1:%d" % wh_port, "-t", udir]
+        else:
+            inner_cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
+        inner = " ".join(shlex.quote(c) for c in inner_cmd)
+        shim = ("%s & c=$!; while kill -0 $c 2>/dev/null; do "
+                "[ -f %s ] && kill $c 2>/dev/null; sleep 0.3; done; wait $c; exit $?"
+                % (inner, shlex.quote(self.flag_path(uid, fname))))
+        cmd = ["sh", "-c", shim]
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
+               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
+               "PYTHONPATH": "/app"}
+        if token:
+            env["BOT_TOKEN"] = token
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
+            cwd=udir, env=env, preexec_fn=_limits_for(uid))
+        return proc
+
+    async def start(self, uid, fname, path, lang, token=None):
+        if self.is_running(uid, fname):
+            return True, "شغال بالفعل"
+        if self.running_count() >= config.MAX_RUNNING:
+            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        if self.total_mem_mb() > config.MEM_GUARD_MB:
+            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
+                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
+        udir = path.rsplit("/", 1)[0]
+        key = self._key(uid, fname)
+        p = self.procs.get(key) or Proc(uid, fname)
+        p.token = token
+        self.procs[key] = p
+        for attempt in (1, 2):
+            try:
+                proc = await self._spawn(uid, fname, path, lang, token, udir)
+            except Exception as e:
+                return False, "مش قادر أشغّل الملف: %s" % e
+            p.proc, p.stopping, p.started_at = proc, False, time.time()
+            if p.monitor is None or p.monitor.done():
+                p.monitor = asyncio.ensure_future(self._watch(p))
+            await asyncio.sleep(3)
+            if proc.returncode is None:
+                await self.stop_token_conflicts(
+                    uid, fname, token or extract_token(path))
+                return True, "اتشغّل"
+            # died instantly: surface the real error
+            p.stopping = True
+            tail = self.tail_log(uid, fname, lines=20)
+            print("[runner] %s/%s died at start (code %s):\n%s"
+                  % (uid, fname, proc.returncode, tail[-1200:]), flush=True)
+            if attempt == 1 and lang == "python":
+                import re as _re
+                m = _re.search(r"No module named '([^'\.]+)", tail)
+                if m:
+                    mod = m.group(1)
+                    pip_name = PIP_NAMES.get(mod, mod)
+                    print("[runner] auto pip install %s for %s/%s" % (pip_name, uid, fname),
+                          flush=True)
+                    try:
+                        pi = await asyncio.create_subprocess_exec(
+                            "pip", "install", "--quiet", "--disable-pip-version-check",
+                            pip_name,
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.DEVNULL)
+                        await asyncio.wait_for(pi.wait(), timeout=120)
+                        if pi.returncode == 0:
+                            continue
+                    except Exception as e:
+                        print("[runner] pip install failed: %r" % e, flush=True)
+                    return False, ("الملف محتاج مكتبة ناقصة (%s) ومحاولة تثبيتها فشلت. "
+                                   "آخر سطور الخطأ:\n%s") % (mod, tail[-1200:])
+            if proc.returncode == 0:
+                return False, (
+                    "الملف اشتغل وخلص على طول (كود 0) من غير ما يفضل شغال.\n"
+                    "لو البوت بتاعك بيشتغل بـ webhook (بيستقبل التحديثات من تليجرام "
+                    "على رابط بدل ما يسأل بنفسه)، ده سلوكه الطبيعي ومش خطأ - "
+                    "الاستضافة لسه بتدعم البوتات اللي بتسأل بنفسها (long-poll) بس، "
+                    "ودعم webhook جاي قريب.\n"
+                    "آخر سطور:\n%s") % tail[-1200:]
+            return False, "الملف مات فور التشغيل (كود %s). آخر سطور الخطأ:\n%s" % (
+                proc.returncode, tail[-1200:])
+        return False, "مش قادر أشغّل الملف."
+
+    async def stop_token_conflicts(self, uid, fname, token):
+        """Stop the same user's other running files that use the same bot token.
+        Two long-poll processes on one token fight over updates (409s) and the
+        user sees a broken bot, so starting one quietly stops the duplicate."""
+        if not token:
+            return
+        for key, p in list(self.procs.items()):
+            if key == self._key(uid, fname):
+                continue
+            if p.uid != uid or not p.proc or p.proc.returncode is not None:
+                continue
+            other = p.token
+            if not other:
+                other_path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
+                other = extract_token(other_path)
+            if other and other == token:
+                await self.stop(p.uid, p.file)
+                await self.notify(
+                    uid, "لقيت ملف تاني (%s) شغال بنفس توكن البوت، وقّفته عشان "
+                         "مايحصلش تعارض في التحديثات." % p.file)
+
+    async def set_webhook(self, token, url):
+        import aiohttp
+        api = "https://api.telegram.org/bot%s/setWebhook" % token
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.post(api, json={"url": url}) as r:
+                    d = await r.json()
+                    return bool(d.get("ok")), str(d.get("description", ""))
+        except Exception as e:
+            return False, repr(e)
+
+    async def delete_webhook(self, token):
+        import aiohttp
+        api = "https://api.telegram.org/bot%s/deleteWebhook" % token
+        try:
+            async with aiohttp.ClientSession() as s:
+                await s.post(api)
+        except Exception:
+            pass
+
+    async def start_webhook(self, uid, fname, path, token):
+        import secrets
+        if self.is_running(uid, fname):
+            return False, "الملف شغال بالفعل"
+        base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+        if not base:
+            return False, "مش قادر أحدد رابط السيرفر العام."
+        if self.running_count() >= config.MAX_RUNNING:
+            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+        if self.total_mem_mb() > config.MEM_GUARD_MB:
+            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
+                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
+        udir = path.rsplit("/", 1)[0]
+        key = self._key(uid, fname)
+        p = self.procs.get(key) or Proc(uid, fname)
+        p.token = token
+        p.wh = True
+        p.wh_secret = secrets.token_hex(8)
+        p.wh_port = 8700 + (abs(hash(key)) % 500)
+        self.procs[key] = p
+        try:
+            proc = await self._spawn(uid, fname, path, "php", token, udir,
+                                     wh_port=p.wh_port)
+        except Exception as e:
+            p.wh = False
+            return False, "مش قادر أشغّل سيرفر PHP: %s" % e
+        p.proc, p.stopping, p.started_at = proc, False, time.time()
+        if p.monitor is None or p.monitor.done():
+            p.monitor = asyncio.ensure_future(self._watch(p))
+        await asyncio.sleep(2)
+        if proc.returncode is not None:
+            p.stopping = True
+            tail = self.tail_log(uid, fname, lines=20)
+            return False, "سيرفر PHP مات فور التشغيل. آخر سطور:\n%s" % tail[-800:]
+        url = "%s/wh/%s/%s/%s" % (base, uid, fname, p.wh_secret)
+        ok, desc = await self.set_webhook(token, url)
+        if not ok:
+            return False, "شغّلت سيرفر PHP بس تليجرام رفض تسجيل الـ webhook: %s" % desc
+        return True, "شغال كـ webhook"
+
+    async def stop(self, uid, fname):
+        p = self.procs.get(self._key(uid, fname))
+        if not p or not p.proc or p.proc.returncode is not None:
+            return False, "مش شغال"
+        p.stopping = True
+        try:
+            open(self.flag_path(uid, fname), "w").close()
+        except OSError as e:
+            print("[runner] stop flag %s/%s: %r" % (uid, fname, e), flush=True)
+        if p.wh and p.token:
+            asyncio.ensure_future(self.delete_webhook(p.token))
+        p.wh = False
+        try:
+            await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=6)
+            return True, "اتوقف"
+        except asyncio.TimeoutError:
+            pass
+        # flag route failed (old-style process): try signals as a fallback
+        for sig in ("term", "kill"):
+            try:
+                if sig == "term":
+                    p.proc.terminate()
+                else:
+                    p.proc.kill()
+            except (ProcessLookupError, PermissionError) as e:
+                print("[runner] %s %s/%s: %r" % (sig, uid, fname, e), flush=True)
+            try:
+                await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=4)
+                return True, "اتوقف"
+            except asyncio.TimeoutError:
+                continue
+        if p.proc.returncode is None:
+            return False, "السيرفر رفض يوقف العملية. جرب إعادة التشغيل أو استنى شوية."
+        return True, "اتوقف"
+
+    async def stop_all(self, uid):
+        n = 0
+        for p in list(self.procs.values()):
+            if p.uid == uid and p.proc and p.proc.returncode is None:
+                await self.stop(uid, p.file)
+                n += 1
+        return n
+
+    async def _watch(self, p):
+        proc = p.proc
+        code = await proc.wait()
+        if p.stopping:
+            return
+        if code == 0:
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s خلّص شغله واتقفل." % p.file)
+            return
+        if not self.auto_restart:
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s وقع (كود %s). إعادة التشغيل التلقائي متوقفة - فعّلها من لوحة التحكم." % (p.file, code))
+            return
+        now = time.time()
+        p.restarts = [t for t in p.restarts if now - t < 3600]
+        if len(p.restarts) >= 5:
+            if self.on_exit:
+                await self.on_exit(p.uid, p.file, code, False)
+            await self.notify(p.uid, "الملف %s بيقع كتير، وقّفته. راجع السجلات وعدّل الكود."
+                              % p.file)
+            return
+        p.restarts.append(now)
+        delay = min(5 * len(p.restarts), 300)
+        await asyncio.sleep(delay)
+        if p.stopping or not (p.proc is proc):
+            return
+        await self.notify(p.uid, "الملف %s وقع (كود %s)، بشغّله تاني..." % (p.file, code))
+        p.proc = None
+        path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
+        lang = "python" if p.file.endswith(".py") else "php"
+        if os.path.exists(path):
+            ok, msg = await self.start(p.uid, p.file, path, lang, p.token)
+            if not ok:
+                if self.on_exit:
+                    await self.on_exit(p.uid, p.file, code, False)
+                await self.notify(p.uid, "مش قادر أعيد تشغيل %s: %s" % (p.file, msg))
+
+    def tail_log(self, uid, fname, lines=30):
+        lp = self.log_path(uid, fname)
+        if not os.path.exists(lp):
+            return "مفيش سجلات لسه."
+        with open(lp, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 8000))
+            data = f.read().decode("utf-8", "replace")
+        out = "\n".join(data.splitlines()[-lines:]).strip()
+        return out[-3500:] if out else "مفيش سجلات لسه."
+
+    def truncate_log(self, uid, fname=None):
+        if fname is not None:
+            paths = [self.log_path(uid, fname)]
+        else:
+            d = os.path.join(config.USERS_DIR, str(uid))
+            paths = [os.path.join(d, fn) for fn in os.listdir(d)
+                     if fn.startswith("run_") and fn.endswith(".log")] if os.path.isdir(d) else []
+        for lp in paths:
+            if os.path.exists(lp) and os.path.getsize(lp) > MAX_LOG:
+                with open(lp, "rb") as f:
+                    f.seek(-MAX_LOG // 2, 2)
+                    tail = f.read()
+                with open(lp, "wb") as f:
+                    f.write(tail)
