@@ -630,6 +630,18 @@ async def post_init(app: Application):
             for k in list(db.state["users"].keys()):
                 runner.truncate_log(int(k))
                 u = db.state["users"].get(k)
+                if u:
+                    for _m in u.get("files", []):
+                        _c = util.counts(int(k), _m["name"])
+                        if not _c:
+                            continue
+                        _old = _m.get("counts") or {}
+                        if (_c["users"] != _old.get("u")
+                                or _c["month"] != _old.get("m")
+                                or _c["msgs"] != _old.get("msgs")):
+                            _m["counts"] = {"u": _c["users"], "m": _c["month"],
+                                            "msgs": _c["msgs"]}
+                            db.mark()
                 if u and u.get("site_plan") == "pro" and u.get("site_until"):
                     su = u["site_until"]
                     if su <= now and su < 10 ** 10 - 1:
