@@ -71,6 +71,7 @@ class Proc:
         self.wh_port = 0
         self.path = None
         self.lang = "python"
+        self.env = {}
 
 
 class Runner:
@@ -79,6 +80,7 @@ class Runner:
         self.procs = {}             # "uid|file" -> Proc
         self.notify = notify        # async func(uid, text)
         self.on_exit = None         # async func(uid, fname, code, still_running)
+        self.crash_handler = None   # async func(uid, fname, code, tail)
 
     @staticmethod
     def _key(uid, fname):
@@ -134,7 +136,7 @@ class Runner:
         return os.path.join(config.USERS_DIR, str(uid),
                             ".stop_" + fname.replace("/", "_"))
 
-    async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None):
+    async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None, extra_env=None):
         import shlex
         n = _alloc_num(uid)
         for root, _dirs, files in os.walk(udir):
@@ -172,12 +174,22 @@ class Runner:
                "PYTHONPATH": "/app"}
         if token:
             env["BOT_TOKEN"] = token
+        if extra_env:
+            for k, v in extra_env.items():
+                k = str(k or "").strip()
+                if not k or not (k[0].isalpha() or k[0] == "_"):
+                    continue
+                if not all(c.isalnum() or c == "_" for c in k):
+                    continue
+                if k in ("PATH", "HOME", "PYTHONPATH", "LD_PRELOAD"):
+                    continue
+                env[k] = str(v)[:2000]
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
             cwd=udir, env=env, preexec_fn=_limits_for(uid))
         return proc
 
-    async def start(self, uid, fname, path, lang, token=None):
+    async def start(self, uid, fname, path, lang, token=None, env_vars=None):
         if self.is_running(uid, fname):
             return True, "شغال بالفعل"
         if self.running_count() >= config.MAX_RUNNING:
@@ -198,11 +210,13 @@ class Runner:
         self.procs[key] = p
         for attempt in (1, 2):
             try:
-                proc = await self._spawn(uid, fname, path, lang, env_token, udir)
+                proc = await self._spawn(uid, fname, path, lang, env_token, udir,
+                                         extra_env=env_vars)
             except Exception as e:
                 return False, "مش قادر أشغّل الملف: %s" % e
             p.proc, p.stopping, p.started_at = proc, False, time.time()
             p.path, p.lang = path, lang
+            p.env = dict(env_vars or {})
             if p.monitor is None or p.monitor.done():
                 p.monitor = asyncio.ensure_future(self._watch(p))
             await asyncio.sleep(3)
@@ -333,7 +347,8 @@ class Runner:
                 try:
                     await self.stop(p.uid, p.file)
                     await asyncio.sleep(2)
-                    ok, msg = await self.start(p.uid, p.file, p.path, p.lang, p.token)
+                    ok, msg = await self.start(p.uid, p.file, p.path, p.lang, p.token,
+                                               env_vars=p.env)
                     print("[watch] %s restart ok=%s msg=%s" % (key, ok, msg), flush=True)
                     if ok:
                         try:
@@ -470,6 +485,21 @@ class Runner:
                 n += 1
         return n
 
+    async def _crash(self, p, code):
+        """Tell the owner their bot died, with the error tail and a restart button."""
+        tail = ""
+        try:
+            tail = self.tail_log(p.uid, p.file, lines=12)
+        except Exception:
+            pass
+        if self.crash_handler:
+            try:
+                await self.crash_handler(p.uid, p.file, code, tail)
+                return
+            except Exception as e:
+                print("[runner] crash handler failed: %r" % (e,), flush=True)
+        await self.notify(p.uid, "الملف %s وقع (كود %s)." % (p.file, code))
+
     async def _watch(self, p):
         proc = p.proc
         code = await proc.wait()
@@ -483,27 +513,35 @@ class Runner:
         if not self.auto_restart:
             if self.on_exit:
                 await self.on_exit(p.uid, p.file, code, False)
-            await self.notify(p.uid, "الملف %s وقع (كود %s). إعادة التشغيل التلقائي متوقفة - فعّلها من لوحة التحكم." % (p.file, code))
+            await self._crash(p, code)
             return
         now = time.time()
         p.restarts = [t for t in p.restarts if now - t < 3600]
         if len(p.restarts) >= 5:
             if self.on_exit:
                 await self.on_exit(p.uid, p.file, code, False)
-            await self.notify(p.uid, "الملف %s بيقع كتير، وقّفته. راجع السجلات وعدّل الكود."
-                              % p.file)
+            await self._crash(p, code)
             return
         p.restarts.append(now)
         delay = min(5 * len(p.restarts), 300)
         await asyncio.sleep(delay)
         if p.stopping or not (p.proc is proc):
             return
-        await self.notify(p.uid, "الملف %s وقع (كود %s)، بشغّله تاني..." % (p.file, code))
+        if self.crash_handler:
+            try:
+                await self.crash_handler(p.uid, p.file, code,
+                                         self.tail_log(p.uid, p.file, lines=12))
+            except Exception as e:
+                print("[runner] crash handler failed: %r" % (e,), flush=True)
+        else:
+            await self.notify(p.uid, "الملف %s وقع (كود %s)، بشغّله تاني..."
+                              % (p.file, code))
         p.proc = None
         path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
         lang = "python" if p.file.endswith(".py") else "php"
         if os.path.exists(path):
-            ok, msg = await self.start(p.uid, p.file, path, lang, p.token)
+            ok, msg = await self.start(p.uid, p.file, path, lang, p.token,
+                                       env_vars=p.env)
             if not ok:
                 if self.on_exit:
                     await self.on_exit(p.uid, p.file, code, False)
