@@ -132,13 +132,8 @@ def counts_text(uid, fname, meta=None):
 def files_kb(u, runner, uid):
     rows = []
     for i, f in enumerate(u.get("files", [])):
-        running = runner.is_running(uid, f["name"])
-        primary, manual = users_primary(uid, f["name"], f)
-        label = f["name"]
-        if primary.split(" ")[0].strip("\u0660,") or manual:
-            label += " \u2014 " + primary
-        if not running:
-            label += " (\u0645\u062a\u0648\u0642\u0641)"
+        state = "شغال" if runner.is_running(uid, f["name"]) else "متوقف"
+        label = "%s [%s]" % (f["name"], state)
         rows.append([InlineKeyboardButton(label, callback_data="f:open:%d" % i)])
     return InlineKeyboardMarkup(rows) if rows else None
 
