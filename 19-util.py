@@ -34,6 +34,15 @@ def main_menu(admin=False):
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
+def fmt_size(n):
+    n = int(n or 0)
+    if n >= 1048576:
+        return "%.1f ميجا" % (n / 1048576.0)
+    if n >= 1024:
+        return "%.0f كيلو" % (n / 1024.0)
+    return "%d بايت" % n
+
+
 def files_kb(u, runner, uid):
     rows = []
     for i, f in enumerate(u.get("files", [])):
@@ -69,9 +78,9 @@ def user_dir(uid):
     return d
 
 
-async def download_file(bot, uid, file_id, fname):
+async def download_file(bot, uid, file_id, fname, dest=None):
     d = user_dir(uid)
-    path = os.path.join(d, fname)
+    path = dest or os.path.join(d, fname)
     f = await bot.get_file(file_id)
     data = bytes(await f.download_as_bytearray())
     with open(path, "wb") as w:
