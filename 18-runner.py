@@ -155,9 +155,15 @@ class Runner:
         else:
             inner_cmd = ["python3", "-u", path] if lang == "python" else ["php", path]
         inner = " ".join(shlex.quote(c) for c in inner_cmd)
-        shim = ("%s & c=$!; while kill -0 $c 2>/dev/null; do "
-                "[ -f %s ] && kill $c 2>/dev/null; sleep 0.3; done; wait $c; exit $?"
-                % (inner, shlex.quote(self.flag_path(uid, fname))))
+        flag = shlex.quote(self.flag_path(uid, fname))
+        # The watcher only kills the child when the stop flag appears; the shell
+        # itself waits on the child, so a crash is reaped at once and the real
+        # exit code reaches the runner. A "while kill -0 $c" loop never reaps the
+        # dead child (kill -0 still succeeds on a zombie), so the wrapper looked
+        # alive forever and a crashed bot was reported as running.
+        shim = ("%s & c=$!; ( while [ ! -f %s ]; do sleep 0.3; done; "
+                "kill $c 2>/dev/null ) & w=$!; wait $c; rc=$?; "
+                "kill $w 2>/dev/null; exit $rc" % (inner, flag))
         cmd = ["sh", "-c", shim]
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
                "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
