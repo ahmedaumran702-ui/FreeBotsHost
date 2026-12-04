@@ -13,14 +13,15 @@ def _db(ctx):
     return ctx.bot_data["db"]
 
 
-async def ban_and_report(bot, db, runner, uid, u, path, fname, reason):
+async def ban_and_report(bot, db, runner, uid, u, path, fname, reason, ban=True):
     """Hostile upload: never store it, ban the account, send the file to the owner."""
-    print("[scan] blocked uid=%s file=%s reason=%s"
-          % (uid, fname, reason), flush=True)
-    u["blocked"] = True
-    for m in u.get("files", []):
-        m["running"] = False
-    db.mark()
+    print("[scan] %s uid=%s file=%s reason=%s"
+          % ("banned" if ban else "rejected", uid, fname, reason), flush=True)
+    if ban:
+        u["blocked"] = True
+        for m in u.get("files", []):
+            m["running"] = False
+        db.mark()
     try:
         if runner is not None:
             await runner.stop_all(uid)
@@ -33,12 +34,15 @@ async def ban_and_report(bot, db, runner, uid, u, path, fname, reason):
         return
     uname = (u.get("username") or "").strip()
     user_line = ("@" + uname) if uname else "مفيش"
-    caption = ("تم حظر مستخدم: ملف فيه كود خطير.\n"
+    head = ("تم حظر مستخدم: ملف فيه كود خطير.\n" if ban else
+            "ملف مرفوض (من غير حظر): فيه استدعاء خطير.\n")
+    tail = ("الملف مرفق للمراجعة، والحساب اتوقف وكل بوتاته اتقفلت."
+            if ban else "الملف مرفق للمراجعة، والحساب شغال عادي.")
+    caption = (head +
                "الاسم: %s\nاليوزر: %s\nالرقم: %s\n"
-               "الملف: %s\nالسبب: %s\n\n"
-               "الملف مرفق للمراجعة، والحساب اتوقف وكل بوتاته اتقفلت."
-               % (u.get("name") or "بدون اسم", user_line, uid,
-                  fname or "ملف", reason))
+               "الملف: %s\nالسبب: %s\n\n" % (
+                   u.get("name") or "بدون اسم", user_line, uid,
+                   fname or "ملف", reason) + tail)
     try:
         with open(path, "rb") as fh:
             await bot.send_document(owner, fh, filename=(fname or "upload.bin")[:64],
