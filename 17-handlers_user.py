@@ -482,11 +482,86 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     if runner.is_running(uid, meta["name"]):
         await runner.stop(uid, meta["name"])
         ok, msg2 = await runner.start(uid, meta["name"], path, meta["lang"],
-                                      meta.get("token"))
+                                      meta.get("token"),
+                                      env_vars=meta.get("env"))
         meta["running"] = ok
         db.mark()
         reply += "\n" + msg2
     await update.message.reply_text(reply)
+
+
+_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
+
+
+async def _env_input(update, ctx, db, runner, uid, u, idx, text):
+    try:
+        meta = u["files"][idx]
+    except IndexError:
+        await update.message.reply_text("الملف مش موجود.")
+        return
+    raw = text.strip()
+    if "=" not in raw:
+        await update.message.reply_text(
+            "الصيغة لازم تكون NAME=VALUE. مثال: API_KEY=abc123\n"
+            "جرب تاني.")
+        return
+    key, _, val = raw.partition("=")
+    key, val = key.strip(), val.strip()
+    if not _ENV_KEY.match(key):
+        await update.message.reply_text(
+            "اسم المتغير لازم يبدأ بحرف أو _ ويكون حروف إنجليزي وأرقام و _ بس.\n"
+            "مثال: API_KEY")
+        return
+    env = meta.setdefault("env", {})
+    if key not in env and len(env) >= 20:
+        await update.message.reply_text("وصلت لحد 20 متغير للملف الواحد.")
+        return
+    env[key] = val[:2000]
+    db.mark()
+    try:
+        await update.message.delete()
+    except Exception:
+        pass
+    running = runner.is_running(uid, meta["name"])
+    kb = None
+    if running:
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("إعادة تشغيل عشان يقرأها",
+                                 callback_data="f:restart:%d" % idx)]])
+    await update.message.reply_text(
+        "اتحفظ المتغير %s في %s.\n%s"
+        % (key, meta["name"],
+           "البوت شغال دلوقتي، فلازم تعيد تشغيله عشان يقرا المتغير الجديد."
+           if running else "هيتقرأ أول ما تشغّل البوت."),
+        reply_markup=kb)
+
+
+_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+async def _sched_input(update, ctx, db, runner, uid, u, idx, which, text):
+    try:
+        meta = u["files"][idx]
+    except IndexError:
+        await update.message.reply_text("الملف مش موجود.")
+        return
+    t = text.strip().replace("\u0660", "0")
+    m = _TIME_RE.match(t)
+    if not m:
+        await update.message.reply_text(
+            "الوقت لازم يكون بالشكل HH:MM زي 07:30 أو 23:00. جرب تاني.")
+        return
+    hhmm = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+    sc = meta.setdefault("sched", {})
+    sc[which] = hhmm
+    db.mark()
+    label = "التشغيل" if which == "on" else "الإيقاف"
+    await update.message.reply_text(
+        "تمام، وقت %s لـ %s بقى %s بتوقيت مصر.\n"
+        "التشغيل: %s\nالإيقاف: %s"
+        % (label, meta["name"], hhmm,
+           sc.get("on") or "مش محدد", sc.get("off") or "مش محدد"),
+        reply_markup=util.section_kb())
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -511,6 +586,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ua = ctx.user_data.pop("user_await", None)
     if ua and ua[0] == "token":
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
+        return
+    if ua and ua[0] == "env":
+        await _env_input(update, ctx, db, runner, uid, u, ua[1], text)
+        return
+    if ua and ua[0] == "sched":
+        await _sched_input(update, ctx, db, runner, uid, u, ua[1], ua[2], text)
         return
     if ua and ua[0] == "site":
         ctx.user_data["user_await"] = ("site", 0)
