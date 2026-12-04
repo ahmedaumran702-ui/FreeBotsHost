@@ -242,15 +242,15 @@ async def _log_mirror(runner):
                       flush=True)
                 if not os.path.exists(lp):
                     continue
-                if key not in dumped:
-                    dumped.add(key)
-                    try:
-                        with open(lp, "r", errors="replace") as fh0:
-                            head = fh0.read(600)
-                        print("[mirror] %s LOGHEAD=%r"
-                              % (key, _TOK_RE.sub("[token]", head)[:400]), flush=True)
-                    except Exception as e:
-                        print("[mirror] %s LOGHEAD failed: %r" % (key, e), flush=True)
+                try:
+                    with open(lp, "rb") as fh0:
+                        head = fh0.read(600)
+                    print("[mirror] %s HEAD(%db)=%r"
+                          % (key, len(head),
+                             _TOK_RE.sub("[token]", head.decode("utf-8", "replace"))[:400]),
+                          flush=True)
+                except Exception as e:
+                    print("[mirror] %s HEAD failed: %r path=%s" % (key, e, lp), flush=True)
                 size = lsz
                 off = offsets.get(key, 0)
                 if off > size:
