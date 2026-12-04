@@ -1,82 +1,82 @@
 """Static safety scan for everything a user uploads.
 
-Runs before a file is stored or started. Anything that matches a malicious
-pattern is rejected, the account is banned and the owner gets the file.
+Runs before a file is stored or started, and answers one question: is this file
+genuinely malicious? Two verdicts come out of here:
+
+  "ban"     real malware: a loader that runs decoded or downloaded code, a
+            reverse shell, a miner, a destructive command, a web shell.
+  "reject"  the file is not stored, but the account is not touched: it only uses
+            a dangerous API in a way ordinary code also does (os.system,
+            eval, shell=True, pty.spawn, reading the server's secret files).
+            The user is told to take it out and upload again.
+
+A normal bot - requests, threading, a hard-coded token, reading its own config,
+writing files, calling an API, running ffmpeg through subprocess - must come
+out of here with no verdict at all. So Python is judged by its syntax tree,
+by what the code actually calls, never by a word that happens to sit in a
+string or a comment. PHP and JS/HTML are judged by narrow pattern rules, and
+only for their own file types.
+
 This is a gate, not a sandbox: it catches known hostile code, not intent.
 """
+import ast
 import base64
 import binascii
 import io
 import re
 import zipfile
 
-# Rules are split by language so a Python bot is never judged by PHP rules.
-# Kept narrow: a false positive bans an innocent user, so anything ambiguous
-# (reading its own token from the environment, normal subprocess use without a
-# shell, backticks in a docstring) is left out on purpose.
-COMMON_BAD = [
-    # crypto miners
-    (r"stratum\+tcp|xmrig|cryptonight|coinhive|minergate|nicehash", "تعدين عملات"),
-    # destroying the machine or other users
-    (r"shutil\.rmtree\s*\(\s*['\"]/", "مسح ملفات السيرفر"),
-    (r"rm\s+-rf\s+/(\s|$|\*)", "مسح ملفات السيرفر"),
-    (r"while\s+True\s*:\s*(os\.)?fork\s*\(", "fork bomb"),
-    (r"os\.(kill|killpg)\s*\(", "قتل عمليات"),
-    (r"pkill\s+-9|killall\s+-9", "قتل عمليات"),
-    # stealing secrets
-    (r"/etc/passwd|/etc/shadow", "قراءة ملفات أسرار النظام"),
-    (r"\.ssh/id_(rsa|ed25519)|\.aws/credentials", "قراءة مفاتيح SSH أو AWS"),
-    (r"open\s*\(\s*['\"][^'\"]*\.env['\"]", "قراءة ملف .env"),
-    # exfiltration
-    (r"api\.telegram\.org/bot\d+:[A-Za-z0-9_-]+/sendDocument", "تسريب ملفات لتليجرام"),
-    (r"webhook\.site|pastebin\.com|discord(app)?\.com/api/webhooks|ngrok\.io", "قناة تسريب بيانات"),
-    # native code and runtime installs
-    (r"ctypes\.(CDLL|cdll|windll)|cffi\.FFI", "تحميل كود أصلي (native)"),
-    (r"\bpip\s+install\b|\bapt(-get)?\s+install\b", "تثبيت حزم وقت التشغيل"),
-    (r"(curl|wget)[^\n]{0,200}\|\s*(ba|z|k)?sh\b", "تحميل وتشغيل كود من الإنترنت"),
-]
+MAX_TEXT = 2 * 1024 * 1024
+BINARY_MAGIC = (b"\x7fELF", b"MZ", b"\xca\xfe\xba\xbe")
 
-# Malware on its own: these are banned outright.
-PY_MALWARE = [
-    # a loader: decoding or downloading code and running it
-    (r"(eval|exec)\s*\([^\n]{0,400}(b64decode|base64|requests\.|urlopen|urllib|socket)", "تحميل كود وتشغيله"),
-    (r"(b64decode|base64\.b64decode)[^\n]{0,200}(eval|exec)\s*\(", "كود مشفّر بيتنفذ"),
-    (r"os\.system\s*\([^\n]{0,200}(rm\s+-rf|curl|wget|chmod \+x|/dev/tcp)", "تنفيذ أوامر تخريبية"),
-    (r"\b__import__\s*\([^\n]{0,120}(b64|requests|urllib)", "استيراد كود من الإنترنت"),
-]
+# A real mining pool address: scheme, host, port.
+_POOL = re.compile(r"stratum\+(tcp|ssl)://[A-Za-z0-9._-]+:\d{2,5}", re.I)
+_POOL2 = re.compile(r"stratum2\+tcp://[A-Za-z0-9._-]+:\d{2,5}", re.I)
+# Commands that destroy the machine.
+_DESTRUCTIVE = re.compile(
+    r"(rm\s+-[rf]{1,2}\s+/(\s|$|\*)|mkfs|dd\s+if=/dev/[a-z]|"
+    r"chmod\s+-R\s+777\s+/|shutdown\s|poweroff\b|halt\b|"
+    r">\s*/dev/sd[a-z]|:\(\)\s*\{)", re.I)
+# Downloading something and piping it straight into a shell.
+_DL_EXEC = re.compile(r"(curl|wget)\s+[^\n|]{0,200}\|\s*(ba|z|k|da)?sh\b", re.I)
+# A shell handed back over a socket.
+_REVSHELL = re.compile(
+    r"(/dev/tcp/[A-Za-z0-9.-]+/\d+|nc\s+-e\s+/bin/(ba)?sh\s+[A-Za-z0-9.-]+|"
+    r"bash\s+-i\s+>&\s*/dev/tcp/)", re.I)
+# The server's own secrets, as an actual path.
+_SENSITIVE = re.compile(
+    r"(/etc/shadow|/etc/passwd|/root/\.ssh|\.ssh/id_(rsa|ed25519|ecdsa|dsa)|"
+    r"\.aws/credentials|\.bash_history)", re.I)
+# Throwaway drop boxes used to ship stolen data out.
+_EXFIL = re.compile(r"(webhook\.site|pastebin\.com/raw|discord(app)?\.com/api/webhooks)", re.I)
 
-# Dangerous but ordinary-looking: rejected, not a ban, so a real bot can fix it.
-PY_RISKY = [
-    (r"\beval\s*\(", "تنفيذ كود ديناميكي (eval)"),
-    (r"\bexec\s*\(", "تنفيذ كود ديناميكي (exec)"),
-    (r"\b__import__\s*\(", "استيراد موديول ديناميكي"),
-    (r"\bimportlib\.import_module\s*\(", "استيراد موديول ديناميكي"),
-    (r"\bcompile\s*\(", "تجميع كود ديناميكي"),
-    (r"os\.system\s*\(", "تنفيذ أوامر نظام (os.system)"),
-    (r"os\.popen\s*\(", "تنفيذ أوامر نظام (os.popen)"),
-    (r"pty\.spawn\s*\(", "فتح شل تفاعلي"),
-    (r"shell\s*=\s*True", "تنفيذ أوامر شل"),
-    (r"\bdup2\s*\(", "شل عكسي محتمل (dup2)"),
-    (r"\bsocket\s*\([^)]*\)[^\n]*connect\s*\(\s*\(\s*['\"][\d.]+['\"]", "اتصال شبكي مباشر"),
-]
-
-PHP_MALWARE = [
-    (r"\b(eval|assert|create_function)\s*\(", "تنفيذ كود ديناميكي (PHP)"),
-    (r"\b(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\(", "تنفيذ أوامر نظام (PHP)"),
+_DECODERS = {"b64decode", "decodebytes", "urlsafe_b64decode", "fromhex",
+             "unhexlify", "decompress", "a85decode", "b85decode", "loads"}
+_SHELL_APIS = {"os.system", "os.popen", "os.execv", "os.execve", "os.execl",
+               "os.execlp", "os.spawnv", "os.spawnl"}
+_PHP_BAN = [
+    (r"\b(system|shell_exec|passthru|proc_open|pcntl_exec)\s*\(\s*\$_(GET|POST|REQUEST|COOKIE)",
+     "تنفيذ مدخلات المستخدم على السيرفر"),
+    (r"\beval\s*\(\s*(\$_(GET|POST|REQUEST|COOKIE)|base64_decode|gzinflate|str_rot13)",
+     "كود مشفّر بيتنفذ"),
     (r"`[^`\n]{1,200}`", "تنفيذ أوامر بين backticks"),
     (r"include(_once)?\s*\(?\s*['\"]https?://", "include من الإنترنت"),
+    (r"\bassert\s*\(\s*\$_(GET|POST|REQUEST|COOKIE)", "تنفيذ مدخلات المستخدم"),
+    (r"\b(preg_replace)\s*\([^)]*['\"]/e['\"]", "تنفيذ كود (preg_replace /e)"),
+]
+_PHP_REJECT = [
+    (r"\b(system|exec|shell_exec|passthru|popen|proc_open)\s*\(", "تنفيذ أوامر نظام (PHP)"),
+    (r"\b(eval|create_function)\s*\(", "تنفيذ كود ديناميكي (PHP)"),
     (r"base64_decode\s*\(", "كود مشفّر (PHP)"),
-    (r"\$_(GET|POST|REQUEST|COOKIE)\s*\[[^\]]*\]\s*\(", "تنفيذ مدخلات المستخدم مباشرة"),
-    (r"<\?php[^>]*\b(eval|system|shell_exec)\b", "PHP خطير داخل صفحة"),
+]
+_JS_BAN = [
+    (r"eval\s*\(\s*(atob|unescape|decodeURIComponent)\s*\(", "كود مشفّر بيتنفذ"),
+    (r"new\s+Function\s*\(\s*(atob|unescape)\s*\(", "كود مشفّر بيتنفذ"),
 ]
 
 # Files we look inside when a whole site is uploaded.
 SCAN_EXT = (".py", ".php", ".phtml", ".js", ".html", ".htm", ".json",
             ".txt", ".sh", ".htaccess", ".pl", ".rb")
-
-BINARY_MAGIC = (b"\x7fELF", b"MZ", b"\xca\xfe\xba\xbe")
-
-MAX_TEXT = 2 * 1024 * 1024
 
 
 def _decode(data):
@@ -88,8 +88,164 @@ def _decode(data):
     return ""
 
 
+def _call_name(node):
+    """Dotted name of a call target: os.system, requests.get, ..."""
+    parts = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def _const_str(node):
+    """The literal string of an argument, or ''."""
+    for arg in list(node.args) + [kw.value for kw in node.keywords]:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return arg.value
+    return ""
+
+
+def _dynamic_payload(node):
+    """True when an expression pulls code from a decoder or from the network."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            tail = _call_name(sub.func).rsplit(".", 1)[-1]
+            if tail in _DECODERS or tail in ("get", "post", "urlopen", "request", "urlretrieve"):
+                return True
+        if isinstance(sub, ast.Attribute) and sub.attr in ("text", "content"):
+            return True
+    return False
+
+
+def _cmd_verdict(cmd):
+    """(verdict, reason) for a command string that is about to be executed."""
+    if not cmd:
+        return "", ""
+    if _DESTRUCTIVE.search(cmd):
+        return "ban", "تنفيذ أوامر تخريبية"
+    if _DL_EXEC.search(cmd):
+        return "ban", "تحميل وتشغيل كود من الإنترنت"
+    if _REVSHELL.search(cmd):
+        return "ban", "شل عكسي"
+    if _POOL.search(cmd) or _POOL2.search(cmd):
+        return "ban", "تعدين عملات"
+    if _EXFIL.search(cmd):
+        return "reject", "قناة تسريب بيانات"
+    return "", ""
+
+
+def _literal_verdict(value):
+    """(verdict, reason) for one string literal, only for payload-shaped text.
+
+    Deliberately narrow: a word like "mkfs" inside a keyword list or a message
+    is not evidence of anything. Only a real pool address, a real reverse-shell
+    one-liner or a throwaway drop box counts here.
+    """
+    if not value or len(value) > 4000:
+        return "", ""
+    if _POOL.search(value) or _POOL2.search(value):
+        return "ban", "تعدين عملات"
+    if _REVSHELL.search(value):
+        return "ban", "شل عكسي"
+    if _EXFIL.search(value):
+        return "reject", "قناة تسريب بيانات"
+    return "", ""
+
+
+def _judge_python(text):
+    """(verdict, reason) for Python source, from its syntax tree only."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        # Not parseable as Python: the syntax check that runs next owns that
+        # answer, and guessing from raw text is what produced false positives.
+        return "", ""
+    reject = ""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        full = _call_name(node.func)
+        tail = full.rsplit(".", 1)[-1]
+        if full in ("exec", "eval"):
+            arg = node.args[0] if node.args else None
+            if arg is not None and _dynamic_payload(arg):
+                return "ban", "تحميل كود وتشغيله"
+            reject = reject or "تنفيذ كود ديناميكي (%s)" % full
+        elif full in _SHELL_APIS or full.startswith("subprocess."):
+            cmd = _const_str(node)
+            verdict, reason = _cmd_verdict(cmd)
+            if verdict == "ban":
+                return verdict, reason
+            if verdict == "reject":
+                reject = reject or reason
+            if full in _SHELL_APIS or any(
+                    kw.arg == "shell" and getattr(kw.value, "value", False) is True
+                    for kw in node.keywords):
+                reject = reject or "تنفيذ أوامر نظام (%s)" % full
+        elif full == "pty.spawn":
+            reject = reject or "فتح شل تفاعلي"
+        elif tail == "dup2":
+            return "ban", "شل عكسي"
+        elif full in ("open", "io.open", "codecs.open"):
+            if _SENSITIVE.search(_const_str(node)):
+                reject = reject or "قراءة ملفات أسرار النظام"
+        elif full in ("__import__", "importlib.import_module"):
+            reject = reject or "استيراد موديول ديناميكي"
+        elif full in ("os.kill", "os.killpg"):
+            reject = reject or "قتل عمليات"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            verdict, reason = _literal_verdict(node.value)
+            if verdict == "ban":
+                return verdict, reason
+            if verdict == "reject":
+                reject = reject or reason
+    if reject:
+        return "reject", reject
+    return "", ""
+
+
+def _judge_php(text):
+    for pat, reason in _PHP_BAN:
+        if re.search(pat, text, re.I):
+            return "ban", reason
+    for pat, reason in _PHP_REJECT:
+        if re.search(pat, text, re.I):
+            return "reject", reason
+    return "", ""
+
+
+def _judge_js(text):
+    for pat, reason in _JS_BAN:
+        if re.search(pat, text, re.I):
+            return "ban", reason
+    verdict, reason = _literal_verdict(text[:4000])
+    return verdict, reason
+
+
+def _text_verdict(text):
+    """Last pass over raw text: only payload-shaped strings count here.
+
+    Used for files that are not Python/PHP/JS (a config or a .txt) and for
+    Python that does not parse, where the syntax tree cannot be used.
+    """
+    if not text:
+        return "", ""
+    if _POOL.search(text) or _POOL2.search(text):
+        return "ban", "تعدين عملات"
+    if _REVSHELL.search(text):
+        return "ban", "شل عكسي"
+    if _EXFIL.search(text):
+        return "reject", "قناة تسريب بيانات"
+    return "", ""
+
+
 def _b64_blobs(text):
-    """Pull long base64 runs out so encoded payloads get scanned too."""
+    """Decode long base64 runs so an encoded payload is judged on its content."""
     out = []
     for m in re.finditer(r"[A-Za-z0-9+/]{80,}={0,2}", text):
         try:
@@ -102,32 +258,30 @@ def _b64_blobs(text):
     return out
 
 
-def _rules_for(name):
-    """(ban_rules, reject_rules) for this file type."""
-    low = (name or "").lower()
-    if low.endswith((".php", ".phtml")):
-        return COMMON_BAD + PHP_MALWARE, []
-    if low.endswith((".js", ".html", ".htm")):
-        return COMMON_BAD, []
-    return COMMON_BAD + PY_MALWARE, PY_RISKY
-
-
 def scan_text(text, name="", depth=0):
     """('ban'|'reject'|'', reason) for this text."""
     if not text:
         return "", ""
-    ban_rules, reject_rules = _rules_for(name)
-    for pat, reason in ban_rules:
-        if re.search(pat, text, re.I):
-            return "ban", reason
-    for pat, reason in reject_rules:
-        if re.search(pat, text, re.I):
-            return "reject", reason
+    low = (name or "").lower()
+    if low.endswith(".py"):
+        verdict, reason = _judge_python(text)
+    elif low.endswith((".php", ".phtml")):
+        verdict, reason = _judge_php(text)
+    elif low.endswith((".js", ".html", ".htm")):
+        verdict, reason = _judge_js(text)
+    else:
+        verdict, reason = _judge_python(text)
+        if not verdict:
+            verdict, reason = _judge_php(text)
+    if not verdict:
+        verdict, reason = _text_verdict(text)
+    if verdict:
+        return verdict, reason
     if depth == 0:
         for blob in _b64_blobs(text)[:5]:
-            verdict, reason = scan_text(blob, name, depth + 1)
-            if verdict:
-                return "ban", "كود مشفّر: " + reason
+            inner, why = scan_text(blob, name, depth + 1)
+            if inner:
+                return "ban", "كود مشفّر: " + why
     return "", ""
 
 
@@ -156,8 +310,7 @@ def scan_zip(path):
             for info in z.infolist():
                 if info.is_dir() or info.file_size > MAX_TEXT:
                     continue
-                low = info.filename.lower()
-                if not low.endswith(SCAN_EXT):
+                if not info.filename.lower().endswith(SCAN_EXT):
                     continue
                 with z.open(info) as fh:
                     data = fh.read(MAX_TEXT)
