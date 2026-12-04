@@ -174,6 +174,8 @@ class Runner:
                "PYTHONPATH": "/app"}
         if token:
             env["BOT_TOKEN"] = token
+        env["HOSTBOT_COUNT_FILE"] = os.path.join(
+            udir, ".count_%s.json" % fname.replace("/", "_"))
         if extra_env:
             for k, v in extra_env.items():
                 k = str(k or "").strip()
