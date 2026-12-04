@@ -150,11 +150,6 @@ def file_kb(idx, running, manual_users=False):
     rows.append([InlineKeyboardButton("متغيرات البيئة", callback_data="f:env:%d" % idx),
                  InlineKeyboardButton("الجدولة", callback_data="f:sched:%d" % idx)])
     rows.append([InlineKeyboardButton("النسخ الاحتياطية", callback_data="f:vers:%d" % idx)])
-    rows.append([InlineKeyboardButton("تحديد عدد المستخدمين",
-                                      callback_data="f:uset:%d" % idx)])
-    if manual_users:
-        rows.append([InlineKeyboardButton("رجوع للعدّ التلقائي",
-                                          callback_data="f:uauto:%d" % idx)])
     rows.append([InlineKeyboardButton("تحميل نسخة", callback_data="f:dl:%d" % idx)])
     rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
     rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
