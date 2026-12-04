@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -43,16 +44,106 @@ def fmt_size(n):
     return "%d بايت" % n
 
 
+def count_path(uid, fname):
+    return os.path.join(user_dir(uid), ".count_%s.json" % fname.replace("/", "_"))
+
+
+def counts(uid, fname):
+    """Users, users this month and messages, as counted inside the bot."""
+    try:
+        with open(count_path(uid, fname), "r") as fh:
+            d = json.load(fh)
+        if not isinstance(d, dict):
+            return None
+        return {"users": len(d.get("ids") or []),
+                "month": len(d.get("month_ids") or []),
+                "msgs": int(d.get("msgs") or 0)}
+    except Exception:
+        return None
+
+
+_AR_DIGITS = str.maketrans("0123456789", "\u0660\u0661\u0662\u0663\u0664"
+                               "\u0665\u0666\u0667\u0668\u0669")
+
+
+def ar_num(n):
+    """12345 -> ١٢,٣٤٥: Arabic-Indic digits, comma thousands separator."""
+    try:
+        return "{:,}".format(int(n)).translate(_AR_DIGITS)
+    except (TypeError, ValueError):
+        return "\u0660"
+
+
+def users_primary(uid, fname, meta=None):
+    """«٢٦١,٥٨٧ مستخدمًا شهريًا» - manual value first, else the counter.
+
+    Returns (text, is_manual).
+    """
+    meta = meta or {}
+    manual = meta.get("users_manual")
+    if manual is not None:
+        try:
+            return "%s مستخدمًا شهريًا" % ar_num(int(manual)), True
+        except (TypeError, ValueError):
+            pass
+    c = counts(uid, fname) or {}
+    saved = meta.get("counts") or {}
+    try:
+        month = max(int(c.get("month") or 0), int(saved.get("m") or 0))
+    except (TypeError, ValueError):
+        month = 0
+    return "%s مستخدمًا شهريًا" % ar_num(month), False
+
+
+def users_secondary(uid, fname, meta=None):
+    """The quieter second line: total users and messages, or ""."""
+    meta = meta or {}
+    if meta.get("users_manual") is not None:
+        return "العدد ده انت اللي محدده بنفسك."
+    c = counts(uid, fname) or {}
+    saved = meta.get("counts") or {}
+    try:
+        users = max(int(c.get("users") or 0), int(saved.get("u") or 0))
+        msgs = max(int(c.get("msgs") or 0), int(saved.get("msgs") or 0))
+    except (TypeError, ValueError):
+        return ""
+    if not users and not msgs:
+        return ""
+    return "الإجمالي: {:,} مستخدم — {:,} رسالة".format(users, msgs).translate(
+        _AR_DIGITS)
+
+
+def counts_text(uid, fname, meta=None):
+    """«المستخدمين: 1,240 — الشهر ده: 310 — الرسائل: 8,900» or "" when empty."""
+    c = counts(uid, fname) or {}
+    saved = (meta or {}).get("counts") or {}
+    try:
+        users = max(int(c.get("users") or 0), int(saved.get("u") or 0))
+        month = max(int(c.get("month") or 0), int(saved.get("m") or 0))
+        msgs = max(int(c.get("msgs") or 0), int(saved.get("msgs") or 0))
+    except (TypeError, ValueError):
+        return ""
+    if not users and not msgs:
+        return ""
+    return "المستخدمين: {:,} — الشهر ده: {:,} — الرسائل: {:,}".format(
+        users, month, msgs)
+
+
 def files_kb(u, runner, uid):
     rows = []
     for i, f in enumerate(u.get("files", [])):
         state = "شغال" if runner.is_running(uid, f["name"]) else "متوقف"
-        rows.append([InlineKeyboardButton("%s [%s]" % (f["name"], state),
-                                          callback_data="f:open:%d" % i)])
+        label = "%s [%s]" % (f["name"], state)
+        primary, manual = users_primary(uid, f["name"], f)
+        short = primary.replace(" مستخدمًا شهريًا", "")
+        if short.strip("\u0660,") or manual:
+            if len(label) + len(short) + 3 <= 58:
+                label += " · " + short
+        rows.append([InlineKeyboardButton(label, callback_data="f:open:%d" % i)])
     return InlineKeyboardMarkup(rows) if rows else None
 
 
-def file_kb(idx, running):
+def file_kb(idx, running, manual_users=False):
     rows = []
     if running:
         rows.append([InlineKeyboardButton("إيقاف", callback_data="f:stop:%d" % idx),
@@ -64,6 +155,11 @@ def file_kb(idx, running):
     rows.append([InlineKeyboardButton("متغيرات البيئة", callback_data="f:env:%d" % idx),
                  InlineKeyboardButton("الجدولة", callback_data="f:sched:%d" % idx)])
     rows.append([InlineKeyboardButton("النسخ الاحتياطية", callback_data="f:vers:%d" % idx)])
+    rows.append([InlineKeyboardButton("تحديد عدد المستخدمين",
+                                      callback_data="f:uset:%d" % idx)])
+    if manual_users:
+        rows.append([InlineKeyboardButton("رجوع للعدّ التلقائي",
+                                          callback_data="f:uauto:%d" % idx)])
     rows.append([InlineKeyboardButton("تحميل نسخة", callback_data="f:dl:%d" % idx)])
     rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
     rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
