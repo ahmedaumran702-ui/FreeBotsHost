@@ -232,9 +232,16 @@ async def _log_mirror(runner):
                     except Exception as e:
                         print("[mirror] %s SIG failed: %r" % (key, e), flush=True)
                 lp = runner.log_path(p.uid, p.file)
+                alive = bool(p.proc) and p.proc.returncode is None
+                lsz = os.path.getsize(lp) if os.path.exists(lp) else -1
+                print("[mirror] %s ALIVE=%d rc=%s age=%ds log=%db"
+                      % (key, 1 if alive else 0,
+                         (p.proc.returncode if p.proc else "none"),
+                         int(time.time() - (p.started_at or time.time())), lsz),
+                      flush=True)
                 if not os.path.exists(lp):
                     continue
-                size = os.path.getsize(lp)
+                size = lsz
                 off = offsets.get(key, 0)
                 if off > size:
                     off = 0
