@@ -133,6 +133,16 @@ def _file_text(db, runner, uid, meta):
         txt += " (منذ %d دقيقة)" % max(1, up // 60)
         txt += "\nالرام: %.1f ميجا" % runner.proc_mem_mb(uid, meta["name"])
     txt += "\nالتوكن: %s" % ("مسجل" if meta.get("token") else "مش مسجل")
+    env = meta.get("env") or {}
+    if env:
+        txt += "\nمتغيرات البيئة: %d" % len(env)
+    sc = meta.get("sched") or {}
+    if sc.get("on") or sc.get("off"):
+        txt += "\nالجدولة: تشغيل %s / إيقاف %s" % (sc.get("on") or "-",
+                                                sc.get("off") or "-")
+    vs = meta.get("versions") or []
+    if vs:
+        txt += "\nنسخ احتياطية: %d (آخرها %s)" % (len(vs), vs[-1].get("d", ""))
     return txt
 
 
@@ -213,7 +223,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await util.ensure_files(ctx.bot, uid, u)
             path = os.path.join(util.user_dir(uid), meta["name"])
             ok, msg = await runner.start(uid, meta["name"], path, meta["lang"],
-                                         meta.get("token"))
+                                         meta.get("token"),
+                                         env_vars=meta.get("env"))
             meta["running"] = ok
             db.mark()
             wh_kb = None
@@ -260,7 +271,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await runner.stop(uid, meta["name"])
             path = os.path.join(util.user_dir(uid), meta["name"])
             ok, msg = await runner.start(uid, meta["name"], path, meta["lang"],
-                                         meta.get("token"))
+                                         meta.get("token"),
+                                         env_vars=meta.get("env"))
             meta["running"] = ok
             db.mark()
             await q.message.reply_text("%s (%s)" % (msg, meta["name"]))
@@ -270,6 +282,126 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             runner.truncate_log(uid, meta["name"])
             txt = _html.escape(runner.tail_log(uid, meta["name"]), quote=False)
             await q.message.reply_text("<pre>%s</pre>" % txt, parse_mode="HTML")
+        elif act == "env":
+            env = meta.setdefault("env", {})
+            lines = ["متغيرات البيئة لـ %s:" % meta["name"], ""]
+            if env:
+                for k2, v2 in env.items():
+                    lines.append("%s = %s" % (k2, util.mask_value(v2)))
+            else:
+                lines.append("مفيش متغيرات لسه.")
+            lines.append("")
+            lines.append("المتغيرات بتوصل للبوت كمتغيرات بيئة وقت التشغيل، "
+                         "وتفضل محفوظة بعد إعادة التشغيل.")
+            rows = []
+            for i2, k2 in enumerate(list(env.keys())[:10]):
+                rows.append([InlineKeyboardButton(
+                    "مسح %s" % k2, callback_data="f:envdel:%d" % (idx * 100 + i2))])
+            rows.append([InlineKeyboardButton("إضافة متغير",
+                                              callback_data="f:envadd:%d" % idx)])
+            rows.append([InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)])
+            await _edit(q, "\n".join(lines), InlineKeyboardMarkup(rows))
+        elif act == "envadd":
+            ctx.user_data["user_await"] = ("env", idx)
+            await q.message.reply_text(
+                "ابعت المتغير بالشكل ده في رسالة واحدة:\n"
+                "NAME=VALUE\n\n"
+                "مثال: API_KEY=abc123\n"
+                "أول ما يتحفظ هحذف رسالتك من الشات عشان القيمة متفضلش مكشوفة، "
+                "وبعدها هتحتاج تعيد تشغيل البوت عشان يقراها.")
+        elif act == "envdel":
+            fi2, ki2 = divmod(idx, 100)
+            try:
+                m2 = u["files"][fi2]
+                env2 = m2.setdefault("env", {})
+                key2 = list(env2.keys())[ki2]
+                env2.pop(key2, None)
+                db.mark()
+                await q.message.reply_text(
+                    "اتمسح المتغير %s من %s. إعادة تشغيل البوت تطبّق التغيير."
+                    % (key2, m2["name"]))
+            except (IndexError, KeyError):
+                await q.message.reply_text("المتغير مش موجود خلاص.")
+            await _show_file(q, db, runner, uid, u, fi2)
+        elif act == "sched":
+            sc = meta.setdefault("sched", {})
+            txt = ("الجدولة لـ %s (بتوقيت مصر):\n"
+                   "التشغيل: %s\nالإيقاف: %s\n\n"
+                   "لو حددت وقت الإيقاف بس، البوت بيقف في الوقت ده ويفضل واقف."
+                   % (meta["name"], sc.get("on") or "مش محدد",
+                      sc.get("off") or "مش محدد"))
+            rows = [[InlineKeyboardButton("حدد وقت التشغيل",
+                                          callback_data="f:schedon:%d" % idx),
+                     InlineKeyboardButton("حدد وقت الإيقاف",
+                                          callback_data="f:schedoff:%d" % idx)],
+                    [InlineKeyboardButton("إلغاء الجدولة",
+                                          callback_data="f:schedclr:%d" % idx)],
+                    [InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)]]
+            await _edit(q, txt, InlineKeyboardMarkup(rows))
+        elif act in ("schedon", "schedoff"):
+            which = "on" if act == "schedon" else "off"
+            ctx.user_data["user_await"] = ("sched", idx, which)
+            await q.message.reply_text(
+                "ابعت الوقت بالشكل ده: HH:MM\n"
+                "مثال: 07:30 أو 23:00\n"
+                "الوقت بتوقيت مصر (القاهرة).")
+        elif act == "schedclr":
+            meta["sched"] = {}
+            db.mark()
+            await q.message.reply_text("اتلغت الجدولة لـ %s." % meta["name"])
+            await _show_file(q, db, runner, uid, u, idx)
+        elif act == "vers":
+            vs = meta.get("versions") or []
+            rows = []
+            for i2, v2 in enumerate(reversed(vs)):
+                real = len(vs) - 1 - i2
+                rows.append([InlineKeyboardButton(
+                    "استرجاع نسخة %s" % v2.get("d", ""),
+                    callback_data="f:versr:%d" % (idx * 100 + real))])
+            rows.append([InlineKeyboardButton("خد نسخة احتياطية دلوقتي",
+                                              callback_data="f:versnew:%d" % idx)])
+            rows.append([InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)])
+            txt = ("النسخ الاحتياطية لـ %s:\n" % meta["name"]
+                   + ("فيها %d نسخة محفوظة في شاتك مع البوت. "
+                      "دوس على أي نسخة لاسترجاعها." % len(vs) if vs
+                      else "مفيش نسخ محفوظة لسه. البوت بياخد نسخة كل يوم لوحده، "
+                           "أو خد واحدة دلوقتي."))
+            await _edit(q, txt, InlineKeyboardMarkup(rows))
+        elif act == "versnew":
+            ok = await util.backup_file(ctx.bot, db, uid, u, meta)
+            await q.message.reply_text(
+                "اتاخدت نسخة احتياطية لـ %s." % meta["name"] if ok
+                else "مش قادر آخد نسخة دلوقتي. جرب تاني.")
+            await _show_file(q, db, runner, uid, u, idx)
+        elif act == "versr":
+            fi2, vi2 = divmod(idx, 100)
+            try:
+                m2 = u["files"][fi2]
+                v2 = (m2.get("versions") or [])[vi2]
+            except (IndexError, KeyError):
+                await q.message.reply_text("النسخة دي مش موجودة.")
+                return
+            try:
+                await util.download_file(ctx.bot, uid, v2["fid"], m2["name"])
+            except Exception as e:
+                print("[backup] restore failed: %r" % (e,), flush=True)
+                await q.message.reply_text(
+                    "مش قادر أنزّل النسخة دي. جرب نسخة تانية أو ارفع الملف تاني.")
+                return
+            m2["token"] = m2.get("token") or extract_token(
+                os.path.join(util.user_dir(uid), m2["name"]))
+            db.mark()
+            was_running = runner.is_running(uid, m2["name"])
+            if was_running:
+                await runner.stop(uid, m2["name"])
+                path2 = os.path.join(util.user_dir(uid), m2["name"])
+                await runner.start(uid, m2["name"], path2, m2["lang"],
+                                   m2.get("token"), env_vars=m2.get("env"))
+            await q.message.reply_text(
+                "رجّعت نسخة %s لـ %s%s."
+                % (v2.get("d", ""), m2["name"],
+                   " وشغّلته تاني" if was_running else ""))
+            await _show_file(q, db, runner, uid, u, fi2)
         elif act == "check":
             await util.ensure_files(ctx.bot, uid, u)
             path = os.path.join(util.user_dir(uid), meta["name"])
