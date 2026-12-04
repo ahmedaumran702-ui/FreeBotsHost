@@ -61,11 +61,48 @@ def file_kb(idx, running):
         rows.append([InlineKeyboardButton("تشغيل", callback_data="f:run:%d" % idx)])
     rows.append([InlineKeyboardButton("السجلات", callback_data="f:logs:%d" % idx),
                  InlineKeyboardButton("فحص الأخطاء", callback_data="f:check:%d" % idx)])
+    rows.append([InlineKeyboardButton("متغيرات البيئة", callback_data="f:env:%d" % idx),
+                 InlineKeyboardButton("الجدولة", callback_data="f:sched:%d" % idx)])
+    rows.append([InlineKeyboardButton("النسخ الاحتياطية", callback_data="f:vers:%d" % idx)])
     rows.append([InlineKeyboardButton("تحميل نسخة", callback_data="f:dl:%d" % idx)])
     rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
     rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
     rows.append([InlineKeyboardButton("رجوع", callback_data="f:back")])
     return InlineKeyboardMarkup(rows)
+
+
+def mask_value(v):
+    """Show just enough of a secret to recognise it, never the whole thing."""
+    v = str(v or "")
+    if len(v) <= 6:
+        return "***"
+    return v[:3] + "***" + v[-2:]
+
+
+async def backup_file(bot, db, uid, u, meta):
+    """Send one bot file back to its owner's chat and remember it as a version."""
+    import time as _t
+    path = os.path.join(user_dir(uid), meta["name"])
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            msg = await bot.send_document(
+                uid, fh, filename=meta["name"],
+                caption="نسخة احتياطية: %s" % meta["name"],
+                disable_notification=True)
+    except Exception as e:
+        print("[backup] %s/%s failed: %r" % (uid, meta["name"], e), flush=True)
+        return False
+    fid = getattr(getattr(msg, "document", None), "file_id", None)
+    if not fid:
+        return False
+    vs = meta.setdefault("versions", [])
+    vs.append({"d": _t.strftime("%Y-%m-%d %H:%M"), "fid": fid})
+    del vs[:-7]
+    meta["backup_day"] = _t.strftime("%Y-%m-%d")
+    db.mark()
+    return True
 
 
 def user_dir(uid):
