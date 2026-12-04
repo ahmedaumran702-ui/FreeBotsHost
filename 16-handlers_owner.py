@@ -13,6 +13,42 @@ def _db(ctx):
     return ctx.bot_data["db"]
 
 
+async def ban_and_report(bot, db, runner, uid, u, path, fname, reason):
+    """Hostile upload: never store it, ban the account, send the file to the owner."""
+    u["blocked"] = True
+    for m in u.get("files", []):
+        m["running"] = False
+    db.mark()
+    try:
+        if runner is not None:
+            await runner.stop_all(uid)
+    except Exception as e:
+        print("[scan] stop_all failed: %r" % e, flush=True)
+    owner = db.state.get("owner") or config.BACKUP_CHAT_ID
+    if not owner:
+        print("[scan] no owner to report to", flush=True)
+        return
+    uname = (u.get("username") or "").strip()
+    user_line = ("@" + uname) if uname else "مفيش"
+    caption = ("تم حظر مستخدم: ملف فيه كود خطير.\n"
+               "الاسم: %s\nاليوزر: %s\nالرقم: %s\n"
+               "الملف: %s\nالسبب: %s\n\n"
+               "الملف مرفق للمراجعة، والحساب اتوقف وكل بوتاته اتقفلت."
+               % (u.get("name") or "بدون اسم", user_line, uid,
+                  fname or "ملف", reason))
+    try:
+        with open(path, "rb") as fh:
+            await bot.send_document(owner, fh, filename=(fname or "upload.bin")[:64],
+                                    caption=caption[:1000])
+        return
+    except Exception as e:
+        print("[scan] attach failed: %r" % e, flush=True)
+    try:
+        await bot.send_message(owner, caption + "\n(تعذر إرفاق الملف)")
+    except Exception as e:
+        print("[scan] report failed: %r" % e, flush=True)
+
+
 async def new_user_card(bot, db, uid, u, ref_by=None):
     owner = db.state.get("owner")
     if not owner:
