@@ -10,26 +10,11 @@ import io
 import re
 import zipfile
 
-# Patterns that are only ever found in hostile uploads. Kept narrow on purpose:
-# a false positive bans an innocent user, so ambiguous things are left out.
-BAD = [
-    # dynamic code execution
-    (r"\beval\s*\(", "تنفيذ كود ديناميكي (eval)"),
-    (r"\bexec\s*\(", "تنفيذ كود ديناميكي (exec)"),
-    (r"\b__import__\s*\(", "استيراد موديول ديناميكي"),
-    (r"\bimportlib\.import_module\s*\(", "استيراد موديول ديناميكي"),
-    (r"\bcompile\s*\([^)]*exec", "تجميع كود ديناميكي"),
-    # shells and command execution
-    (r"os\.system\s*\(", "تنفيذ أوامر نظام (os.system)"),
-    (r"os\.popen\s*\(", "تنفيذ أوامر نظام (os.popen)"),
-    (r"pty\.spawn\s*\(", "فتح شل تفاعلي"),
-    (r"subprocess\.[a-z_]+\([^)]*shell\s*=\s*True", "تنفيذ أوامر شل"),
-    (r"shell\s*=\s*True", "تنفيذ أوامر شل"),
-    (r"(curl|wget)[^\n]{0,200}\|\s*(ba|z|k)?sh\b", "تحميل وتشغيل كود من الإنترنت"),
-    (r"/bin/(ba)?sh\b", "استدعاء شل النظام"),
-    (r"\bbash\s+-i\b|\bnc\s+-e\b|\bsocat\b[^\n]*exec", "شل عكسي"),
-    (r"\bdup2\s*\(", "شل عكسي محتمل (dup2)"),
-    (r"\bsocket\s*\([^)]*\)[^\n]*connect\s*\(\s*\(\s*['\"][\d.]+['\"]", "اتصال شبكي مباشر"),
+# Rules are split by language so a Python bot is never judged by PHP rules.
+# Kept narrow: a false positive bans an innocent user, so anything ambiguous
+# (reading its own token from the environment, normal subprocess use without a
+# shell, backticks in a docstring) is left out on purpose.
+COMMON_BAD = [
     # crypto miners
     (r"stratum\+tcp|xmrig|cryptonight|coinhive|minergate|nicehash", "تعدين عملات"),
     # destroying the machine or other users
@@ -38,25 +23,43 @@ BAD = [
     (r"while\s+True\s*:\s*(os\.)?fork\s*\(", "fork bomb"),
     (r"os\.(kill|killpg)\s*\(", "قتل عمليات"),
     (r"pkill\s+-9|killall\s+-9", "قتل عمليات"),
-    # stealing secrets or other people's data
+    # stealing secrets
     (r"/etc/passwd|/etc/shadow", "قراءة ملفات أسرار النظام"),
     (r"\.ssh/id_(rsa|ed25519)|\.aws/credentials", "قراءة مفاتيح SSH أو AWS"),
     (r"open\s*\(\s*['\"][^'\"]*\.env['\"]", "قراءة ملف .env"),
-    (r"environ\[['\"]BOT_TOKEN|getenv\s*\(\s*['\"]BOT_TOKEN", "قراءة توكنات البوتات"),
     # exfiltration
     (r"api\.telegram\.org/bot\d+:[A-Za-z0-9_-]+/sendDocument", "تسريب ملفات لتليجرام"),
     (r"webhook\.site|pastebin\.com|discord(app)?\.com/api/webhooks|ngrok\.io", "قناة تسريب بيانات"),
     # native code and runtime installs
     (r"ctypes\.(CDLL|cdll|windll)|cffi\.FFI", "تحميل كود أصلي (native)"),
     (r"\bpip\s+install\b|\bapt(-get)?\s+install\b", "تثبيت حزم وقت التشغيل"),
-    # PHP
+    (r"(curl|wget)[^\n]{0,200}\|\s*(ba|z|k)?sh\b", "تحميل وتشغيل كود من الإنترنت"),
+]
+
+PY_BAD = [
+    (r"\beval\s*\(", "تنفيذ كود ديناميكي (eval)"),
+    (r"\bexec\s*\(", "تنفيذ كود ديناميكي (exec)"),
+    (r"\b__import__\s*\(", "استيراد موديول ديناميكي"),
+    (r"\bimportlib\.import_module\s*\(", "استيراد موديول ديناميكي"),
+    (r"\bcompile\s*\([^)]*exec", "تجميع كود ديناميكي"),
+    (r"os\.system\s*\(", "تنفيذ أوامر نظام (os.system)"),
+    (r"os\.popen\s*\(", "تنفيذ أوامر نظام (os.popen)"),
+    (r"pty\.spawn\s*\(", "فتح شل تفاعلي"),
+    (r"subprocess\.[a-z_]+\([^)]*shell\s*=\s*True", "تنفيذ أوامر شل"),
+    (r"shell\s*=\s*True", "تنفيذ أوامر شل"),
+    (r"/bin/(ba)?sh\b", "استدعاء شل النظام"),
+    (r"\bbash\s+-i\b|\bnc\s+-e\b|\bsocat\b[^\n]*exec", "شل عكسي"),
+    (r"\bdup2\s*\(", "شل عكسي محتمل (dup2)"),
+    (r"\bsocket\s*\([^)]*\)[^\n]*connect\s*\(\s*\(\s*['\"][\d.]+['\"]", "اتصال شبكي مباشر"),
+]
+
+PHP_BAD = [
     (r"\b(eval|assert|create_function)\s*\(", "تنفيذ كود ديناميكي (PHP)"),
     (r"\b(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\(", "تنفيذ أوامر نظام (PHP)"),
     (r"`[^`\n]{1,200}`", "تنفيذ أوامر بين backticks"),
     (r"include(_once)?\s*\(?\s*['\"]https?://", "include من الإنترنت"),
     (r"base64_decode\s*\(", "كود مشفّر (PHP)"),
     (r"\$_(GET|POST|REQUEST|COOKIE)\s*\[[^\]]*\]\s*\(", "تنفيذ مدخلات المستخدم مباشرة"),
-    # shell in web files
     (r"<\?php[^>]*\b(eval|system|shell_exec)\b", "PHP خطير داخل صفحة"),
 ]
 
@@ -92,13 +95,21 @@ def _b64_blobs(text):
     return out
 
 
+def _rules_for(name):
+    low = (name or "").lower()
+    if low.endswith((".php", ".phtml")):
+        return COMMON_BAD + PHP_BAD
+    if low.endswith((".js", ".html", ".htm")):
+        return COMMON_BAD
+    return COMMON_BAD + PY_BAD
+
+
 def scan_text(text, name="", depth=0):
     """Return a reason string when the text is hostile, else ''."""
     if not text:
         return ""
-    low = text
-    for pat, reason in BAD:
-        if re.search(pat, low, re.I):
+    for pat, reason in _rules_for(name):
+        if re.search(pat, text, re.I):
             return reason
     if depth == 0:
         for blob in _b64_blobs(text)[:5]:
