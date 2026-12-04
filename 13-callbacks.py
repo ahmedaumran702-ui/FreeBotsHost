@@ -140,9 +140,11 @@ def _file_text(db, runner, uid, meta):
     if sc.get("on") or sc.get("off"):
         txt += "\nالجدولة: تشغيل %s / إيقاف %s" % (sc.get("on") or "-",
                                                 sc.get("off") or "-")
-    ctxt = util.counts_text(uid, meta["name"], meta)
-    if ctxt:
-        txt += "\n" + ctxt
+    primary, _manual = util.users_primary(uid, meta["name"], meta)
+    txt += "\n" + primary
+    secondary = util.users_secondary(uid, meta["name"], meta)
+    if secondary:
+        txt += "\n" + secondary
     vs = meta.get("versions") or []
     if vs:
         txt += "\nنسخ احتياطية: %d (آخرها %s)" % (len(vs), vs[-1].get("d", ""))
@@ -156,7 +158,8 @@ async def _show_file(q, db, runner, uid, u, idx):
         await _show_files(q, db, runner, uid, u)
         return None
     await _edit(q, _file_text(db, runner, uid, meta),
-                util.file_kb(idx, runner.is_running(uid, meta["name"])))
+                util.file_kb(idx, runner.is_running(uid, meta["name"]),
+                             manual_users=meta.get("users_manual") is not None))
     return meta
 
 
@@ -285,6 +288,19 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             runner.truncate_log(uid, meta["name"])
             txt = _html.escape(runner.tail_log(uid, meta["name"]), quote=False)
             await q.message.reply_text("<pre>%s</pre>" % txt, parse_mode="HTML")
+        elif act == "uset":
+            ctx.user_data["user_await"] = ("uset", idx)
+            await q.message.reply_text(
+                "ابعت الرقم اللي عايز يظهر في ملف %s.\n"
+                "مثال: 115\n"
+                "الرقم ده هيفضل ظاهر لحد ما ترجعه للعدّ التلقائي."
+                % meta["name"])
+        elif act == "uauto":
+            meta.pop("users_manual", None)
+            db.mark()
+            await q.message.reply_text(
+                "رجعت للعدّ التلقائي في %s." % meta["name"])
+            await _show_file(q, db, runner, uid, u, idx)
         elif act == "env":
             env = meta.setdefault("env", {})
             lines = ["متغيرات البيئة لـ %s:" % meta["name"], ""]
