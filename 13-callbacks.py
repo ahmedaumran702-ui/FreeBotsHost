@@ -140,6 +140,9 @@ def _file_text(db, runner, uid, meta):
     if sc.get("on") or sc.get("off"):
         txt += "\nالجدولة: تشغيل %s / إيقاف %s" % (sc.get("on") or "-",
                                                 sc.get("off") or "-")
+    ctxt = util.counts_text(uid, meta["name"], meta)
+    if ctxt:
+        txt += "\n" + ctxt
     vs = meta.get("versions") or []
     if vs:
         txt += "\nنسخ احتياطية: %d (آخرها %s)" % (len(vs), vs[-1].get("d", ""))
