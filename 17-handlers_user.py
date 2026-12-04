@@ -175,7 +175,15 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "الملف أكبر من المسموح (%d ميجا)." % (max_size // 1048576))
         return
     msg = await update.message.reply_text("بفحص الملف...")
-    path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
+    same_idx = None
+    for i, f in enumerate(u["files"]):
+        if f["name"].lower() == fname.lower():
+            same_idx = i
+            break
+    tmp_path = None
+    if same_idx is not None:
+        tmp_path = os.path.join(util.user_dir(uid), "." + fname + ".new")
+    path = await util.download_file(ctx.bot, uid, doc.file_id, fname, dest=tmp_path)
     bad, reason = scanner.scan_file(path, fname)
     if bad:
         await ban_and_report(ctx.bot, db, runner, uid, u, path, fname, reason)
@@ -195,6 +203,34 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             pass
         await msg.edit_text("في خطأ في الملف:\n<code>%s</code>" % out[-1500:],
                             parse_mode="HTML")
+        return
+    if same_idx is not None:
+        old = u["files"][same_idx]
+        ctx.user_data["replace"] = {"name": old["name"], "tmp": path,
+                                    "file_id": doc.file_id,
+                                    "size": doc.file_size or 0,
+                                    "lang": lang, "idx": same_idx}
+        import html as _h
+        running = runner.is_running(uid, old["name"])
+        added = old.get("added") or 0
+        try:
+            added_txt = time.strftime("%Y-%m-%d", time.localtime(added)) if added else "—"
+        except (ValueError, OSError):
+            added_txt = "—"
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("استبدال", callback_data="f:replace"),
+            InlineKeyboardButton("إلغاء", callback_data="f:replacecancel")]])
+        await msg.edit_text(
+            "الملف ده عندك بالفعل: <b>%s</b>\n"
+            "اللغة: %s\nاتضاف: %s\nالحجم: من %s لـ %s\nالحالة دلوقتي: %s\n\n"
+            "لو استبدلته، النسخة الجديدة بتحل مكان القديمة في نفس المكان، "
+            "وبتفضل نفس الإعدادات: التوكن وتاريخ الإضافة."
+            % (_h.escape(old["name"], quote=False),
+               "PHP" if lang == "php" else "بايثون", added_txt,
+               util.fmt_size(old.get("size") or 0),
+               util.fmt_size(doc.file_size or 0),
+               "شغال" if running else "متوقف"),
+            parse_mode="HTML", reply_markup=kb)
         return
     meta = {"name": fname, "file_id": doc.file_id, "lang": lang,
             "size": doc.file_size or 0, "added": int(time.time()),
