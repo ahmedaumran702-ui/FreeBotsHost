@@ -184,18 +184,24 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if same_idx is not None:
         tmp_path = os.path.join(util.user_dir(uid), "." + fname + ".new")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname, dest=tmp_path)
-    bad, reason = (False, "")
+    verdict, reason = ("", "")
     if not db.is_owner(uid):
-        bad, reason = scanner.scan_file(path, fname)
-    if bad:
-        await ban_and_report(ctx.bot, db, runner, uid, u, path, fname, reason)
+        verdict, reason = scanner.scan_file(path, fname)
+    if verdict:
+        await ban_and_report(ctx.bot, db, runner, uid, u, path, fname, reason,
+                             ban=(verdict == "ban"))
         try:
             os.remove(path)
         except OSError:
             pass
-        await msg.edit_text(
-            "الملف اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
-            "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        if verdict == "ban":
+            await msg.edit_text(
+                "الملف اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+                "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        else:
+            await msg.edit_text(
+                "الملف ماترفعش: فيه استدعاء خطير (%s).\n"
+                "شيله من الكود وارفع تاني، وحسابك شغال عادي." % reason)
         return
     ok, out = await _syntax_check(path, lang)
     if not ok:
@@ -350,23 +356,28 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     status = await update.message.reply_text("برفع الموقع...")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
     if db.is_owner(uid):
-        bad, reason, shown = False, "", fname
+        verdict, reason, shown = "", "", fname
     elif low.endswith(".zip"):
-        bad, reason, member = scanner.scan_zip(path)
+        verdict, reason, member = scanner.scan_zip(path)
         shown = "%s (%s)" % (fname, member) if member else fname
     else:
-        bad, reason = scanner.scan_file(path, fname)
+        verdict, reason = scanner.scan_file(path, fname)
         shown = fname
-    if bad:
+    if verdict:
         await ban_and_report(ctx.bot, db, ctx.bot_data.get("runner"), uid, u,
-                             path, shown, reason)
+                             path, shown, reason, ban=(verdict == "ban"))
         try:
             os.remove(path)
         except OSError:
             pass
-        await status.edit_text(
-            "الموقع اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
-            "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        if verdict == "ban":
+            await status.edit_text(
+                "الموقع اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+                "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        else:
+            await status.edit_text(
+                "الموقع ماترفعش: فيه استدعاء خطير (%s).\n"
+                "عدّله وارفع تاني، وحسابك شغال عادي." % reason)
         return
     name = fname.rsplit(".", 1)[0]
     try:
