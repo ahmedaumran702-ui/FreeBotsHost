@@ -194,6 +194,7 @@ _TOK_RE = re.compile(r"\d{6,10}:[A-Za-z0-9_-]{30,}")
 async def _log_mirror(runner):
     offsets = {}
     sigged = set()
+    dumped = set()
     toks = {}
     cycles = {}
     while True:
@@ -241,6 +242,15 @@ async def _log_mirror(runner):
                       flush=True)
                 if not os.path.exists(lp):
                     continue
+                if key not in dumped:
+                    dumped.add(key)
+                    try:
+                        with open(lp, "r", errors="replace") as fh0:
+                            head = fh0.read(600)
+                        print("[mirror] %s LOGHEAD=%r"
+                              % (key, _TOK_RE.sub("[token]", head)[:400]), flush=True)
+                    except Exception as e:
+                        print("[mirror] %s LOGHEAD failed: %r" % (key, e), flush=True)
                 size = lsz
                 off = offsets.get(key, 0)
                 if off > size:
