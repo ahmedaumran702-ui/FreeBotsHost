@@ -192,8 +192,11 @@ class Runner:
                 p.monitor = asyncio.ensure_future(self._watch(p))
             await asyncio.sleep(3)
             if proc.returncode is None:
-                await self.stop_token_conflicts(
-                    uid, fname, token or extract_token(path))
+                tok = token or extract_token(path)
+                await self.stop_token_conflicts(uid, fname, tok)
+                who = await self.bot_username(tok)
+                if who:
+                    return True, "اتشغّل باسم @%s" % who
                 return True, "اتشغّل"
             # died instantly: surface the real error
             p.stopping = True
@@ -232,6 +235,25 @@ class Runner:
             return False, "الملف مات فور التشغيل (كود %s). آخر سطور الخطأ:\n%s" % (
                 proc.returncode, tail[-1200:])
         return False, "مش قادر أشغّل الملف."
+
+    async def bot_username(self, token):
+        """Which bot does this token belong to? getMe only, never getUpdates.
+
+        Used to tell the user which bot actually started, so a file whose token
+        points at a different bot than the one he is testing shows up at once.
+        """
+        if not token:
+            return ""
+        try:
+            import json as _json
+            import urllib.request as _u
+            with _u.urlopen("https://api.telegram.org/bot%s/getMe" % token,
+                            timeout=8) as r:
+                data = _json.loads(r.read().decode("utf-8", "replace"))
+            return ((data.get("result") or {}).get("username") or "").strip()
+        except Exception as e:
+            print("[runner] getMe failed: %r" % e, flush=True)
+            return ""
 
     async def stop_token_conflicts(self, uid, fname, token):
         """Stop the same user's other running files that use the same bot token.
