@@ -126,8 +126,8 @@ async def _show_files(q, db, runner, uid, u):
 def _file_text(db, runner, uid, meta):
     running = runner.is_running(uid, meta["name"])
     primary, _manual = util.users_primary(uid, meta["name"], meta)
-    txt = "%s \u2014 %s\nالنوع: %s\nالحجم: %.1f كيلوبايت\nالحالة: %s" % (
-        meta["name"], primary, config.LANG_LABEL.get(meta["lang"], meta["lang"]),
+    txt = "%s %s\nالنوع: %s\nالحجم: %.1f كيلوبايت\nالحالة: %s" % (
+        os.path.splitext(meta["name"])[0] or meta["name"], primary, config.LANG_LABEL.get(meta["lang"], meta["lang"]),
         (meta.get("size") or 0) / 1024, "شغال" if running else "متوقف")
     if running:
         up = runner.uptime(uid, meta["name"])
