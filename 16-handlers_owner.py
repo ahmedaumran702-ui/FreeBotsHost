@@ -15,6 +15,8 @@ def _db(ctx):
 
 async def ban_and_report(bot, db, runner, uid, u, path, fname, reason):
     """Hostile upload: never store it, ban the account, send the file to the owner."""
+    print("[scan] blocked uid=%s file=%s reason=%s"
+          % (uid, fname, reason), flush=True)
     u["blocked"] = True
     for m in u.get("files", []):
         m["running"] = False
