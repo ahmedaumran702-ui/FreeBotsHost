@@ -69,6 +69,8 @@ class Proc:
         self.wh = False
         self.wh_secret = ""
         self.wh_port = 0
+        self.path = None
+        self.lang = "python"
 
 
 class Runner:
@@ -200,6 +202,7 @@ class Runner:
             except Exception as e:
                 return False, "مش قادر أشغّل الملف: %s" % e
             p.proc, p.stopping, p.started_at = proc, False, time.time()
+            p.path, p.lang = path, lang
             if p.monitor is None or p.monitor.done():
                 p.monitor = asyncio.ensure_future(self._watch(p))
             await asyncio.sleep(3)
@@ -266,6 +269,82 @@ class Runner:
         except Exception as e:
             print("[runner] getMe failed: %r" % e, flush=True)
             return ""
+
+    async def webhook_info(self, token):
+        """pending_update_count from getWebhookInfo. Never getUpdates.
+
+        Reading this does not touch the bot's update queue, so it is safe while
+        the user's own process is long-polling.
+        """
+        if not token:
+            return None
+        try:
+            import json as _json
+            import urllib.request as _u
+            with _u.urlopen("https://api.telegram.org/bot%s/getWebhookInfo" % token,
+                            timeout=8) as r:
+                data = _json.loads(r.read().decode("utf-8", "replace"))
+            res = data.get("result") or {}
+            return {"pending": int(res.get("pending_update_count") or 0),
+                    "url": (res.get("url") or "").strip(),
+                    "last_error": (res.get("last_error_message") or "").strip()}
+        except Exception:
+            return None
+
+    async def watchdog(self):
+        """Restart a bot whose polling loop died while its process stayed alive.
+
+        A Telegram 409 Conflict kills the polling loop inside libraries like
+        python-telegram-bot: the process keeps running, the log stays silent and
+        updates stop being fetched. We never call getUpdates to test that (it
+        would steal the queue), so the signal is pending_update_count climbing
+        on a live process. Two checks in a row, then one restart, then a
+        15-minute cooldown per file.
+        """
+        strikes = {}
+        cooldowns = {}
+        while True:
+            await asyncio.sleep(60)
+            for key, p in list(self.procs.items()):
+                if not (p.proc and p.proc.returncode is None and p.token and p.path):
+                    strikes.pop(key, None)
+                    continue
+                if p.wh:
+                    continue
+                if time.time() - p.started_at < 90:
+                    continue
+                if cooldowns.get(key, 0) > time.time():
+                    continue
+                info = await self.webhook_info(p.token)
+                if info is None or info["url"]:
+                    continue
+                if info["pending"] <= 0:
+                    strikes.pop(key, None)
+                    continue
+                n = strikes.get(key, 0) + 1
+                strikes[key] = n
+                print("[watch] %s pending=%d strike=%d last_err=%r"
+                      % (key, info["pending"], n, info["last_error"]), flush=True)
+                if n < 2:
+                    continue
+                strikes[key] = 0
+                cooldowns[key] = time.time() + 900
+                print("[watch] %s polling looks dead -> restart" % key, flush=True)
+                try:
+                    await self.stop(p.uid, p.file)
+                    await asyncio.sleep(2)
+                    ok, msg = await self.start(p.uid, p.file, p.path, p.lang, p.token)
+                    print("[watch] %s restart ok=%s msg=%s" % (key, ok, msg), flush=True)
+                    if ok:
+                        try:
+                            await self.notify(
+                                p.uid,
+                                "الاستقبال في %s كان واقف، فقفلته وشغّلته تاني. "
+                                "ابعت /start مرة كمان." % p.file)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    print("[watch] restart failed: %r" % (e,), flush=True)
 
     async def stop_token_conflicts(self, uid, fname, token):
         """Stop the same user's other running files that use the same bot token.
