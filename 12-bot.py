@@ -335,6 +335,18 @@ async def post_init(app: Application):
     asyncio.create_task(_restore_sites(app))
     db.set_bot(app.bot)
     await db.load()
+    own = db.state.get("owner")
+    if own and str(own) in db.state.get("users", {}):
+        ou = db.state["users"][str(own)]
+        if ou.get("blocked"):
+            ou["blocked"] = False
+            db.mark()
+            print("[boot] owner was blocked, unbanned", flush=True)
+            try:
+                await app.bot.send_message(
+                    own, "اتفك الحظر عن حسابك تلقائياً: المالك مش بيتحظر أبداً.")
+            except Exception:
+                pass
     runner.auto_restart = db.state["settings"].get("auto_restart", True)
     if not db.state.get("_gift5"):
         db.state["settings"]["gift_amount"] = 5
