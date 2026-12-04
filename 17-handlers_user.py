@@ -184,7 +184,9 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if same_idx is not None:
         tmp_path = os.path.join(util.user_dir(uid), "." + fname + ".new")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname, dest=tmp_path)
-    bad, reason = scanner.scan_file(path, fname)
+    bad, reason = (False, "")
+    if not db.is_owner(uid):
+        bad, reason = scanner.scan_file(path, fname)
     if bad:
         await ban_and_report(ctx.bot, db, runner, uid, u, path, fname, reason)
         try:
@@ -347,7 +349,9 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         return
     status = await update.message.reply_text("برفع الموقع...")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
-    if low.endswith(".zip"):
+    if db.is_owner(uid):
+        bad, reason, shown = False, "", fname
+    elif low.endswith(".zip"):
         bad, reason, member = scanner.scan_zip(path)
         shown = "%s (%s)" % (fname, member) if member else fname
     else:
