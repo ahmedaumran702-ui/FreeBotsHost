@@ -36,24 +36,31 @@ COMMON_BAD = [
     (r"(curl|wget)[^\n]{0,200}\|\s*(ba|z|k)?sh\b", "تحميل وتشغيل كود من الإنترنت"),
 ]
 
-PY_BAD = [
+# Malware on its own: these are banned outright.
+PY_MALWARE = [
+    # a loader: decoding or downloading code and running it
+    (r"(eval|exec)\s*\([^\n]{0,400}(b64decode|base64|requests\.|urlopen|urllib|socket)", "تحميل كود وتشغيله"),
+    (r"(b64decode|base64\.b64decode)[^\n]{0,200}(eval|exec)\s*\(", "كود مشفّر بيتنفذ"),
+    (r"os\.system\s*\([^\n]{0,200}(rm\s+-rf|curl|wget|chmod \+x|/dev/tcp)", "تنفيذ أوامر تخريبية"),
+    (r"\b__import__\s*\([^\n]{0,120}(b64|requests|urllib)", "استيراد كود من الإنترنت"),
+]
+
+# Dangerous but ordinary-looking: rejected, not a ban, so a real bot can fix it.
+PY_RISKY = [
     (r"\beval\s*\(", "تنفيذ كود ديناميكي (eval)"),
     (r"\bexec\s*\(", "تنفيذ كود ديناميكي (exec)"),
     (r"\b__import__\s*\(", "استيراد موديول ديناميكي"),
     (r"\bimportlib\.import_module\s*\(", "استيراد موديول ديناميكي"),
-    (r"\bcompile\s*\([^)]*exec", "تجميع كود ديناميكي"),
+    (r"\bcompile\s*\(", "تجميع كود ديناميكي"),
     (r"os\.system\s*\(", "تنفيذ أوامر نظام (os.system)"),
     (r"os\.popen\s*\(", "تنفيذ أوامر نظام (os.popen)"),
     (r"pty\.spawn\s*\(", "فتح شل تفاعلي"),
-    (r"subprocess\.[a-z_]+\([^)]*shell\s*=\s*True", "تنفيذ أوامر شل"),
     (r"shell\s*=\s*True", "تنفيذ أوامر شل"),
-    (r"/bin/(ba)?sh\b", "استدعاء شل النظام"),
-    (r"\bbash\s+-i\b|\bnc\s+-e\b|\bsocat\b[^\n]*exec", "شل عكسي"),
     (r"\bdup2\s*\(", "شل عكسي محتمل (dup2)"),
     (r"\bsocket\s*\([^)]*\)[^\n]*connect\s*\(\s*\(\s*['\"][\d.]+['\"]", "اتصال شبكي مباشر"),
 ]
 
-PHP_BAD = [
+PHP_MALWARE = [
     (r"\b(eval|assert|create_function)\s*\(", "تنفيذ كود ديناميكي (PHP)"),
     (r"\b(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\(", "تنفيذ أوامر نظام (PHP)"),
     (r"`[^`\n]{1,200}`", "تنفيذ أوامر بين backticks"),
@@ -96,50 +103,54 @@ def _b64_blobs(text):
 
 
 def _rules_for(name):
+    """(ban_rules, reject_rules) for this file type."""
     low = (name or "").lower()
     if low.endswith((".php", ".phtml")):
-        return COMMON_BAD + PHP_BAD
+        return COMMON_BAD + PHP_MALWARE, []
     if low.endswith((".js", ".html", ".htm")):
-        return COMMON_BAD
-    return COMMON_BAD + PY_BAD
+        return COMMON_BAD, []
+    return COMMON_BAD + PY_MALWARE, PY_RISKY
 
 
 def scan_text(text, name="", depth=0):
-    """Return a reason string when the text is hostile, else ''."""
+    """('ban'|'reject'|'', reason) for this text."""
     if not text:
-        return ""
-    for pat, reason in _rules_for(name):
+        return "", ""
+    ban_rules, reject_rules = _rules_for(name)
+    for pat, reason in ban_rules:
         if re.search(pat, text, re.I):
-            return reason
+            return "ban", reason
+    for pat, reason in reject_rules:
+        if re.search(pat, text, re.I):
+            return "reject", reason
     if depth == 0:
         for blob in _b64_blobs(text)[:5]:
-            hit = scan_text(blob, name, depth + 1)
-            if hit:
-                return "كود مشفّر: " + hit
-    return ""
+            verdict, reason = scan_text(blob, name, depth + 1)
+            if verdict:
+                return "ban", "كود مشفّر: " + reason
+    return "", ""
 
 
 def scan_bytes(data, name=""):
     if data[:4] in BINARY_MAGIC:
-        return "ملف تنفيذي (binary) مرفوع ككود"
+        return "ban", "ملف تنفيذي (binary) مرفوع ككود"
     if len(data) > MAX_TEXT:
         data = data[:MAX_TEXT]
     return scan_text(_decode(data), name)
 
 
 def scan_file(path, name=""):
-    """(bad, reason) for one uploaded file."""
+    """(verdict, reason) for one uploaded file."""
     try:
         with io.open(path, "rb") as fh:
             data = fh.read(MAX_TEXT + 1)
     except OSError as e:
-        return False, "قراءة الملف فشلت: %r" % e
-    reason = scan_bytes(data, name)
-    return bool(reason), reason
+        return "reject", "قراءة الملف فشلت: %r" % e
+    return scan_bytes(data, name)
 
 
 def scan_zip(path):
-    """(bad, reason, member) for a zipped site: every text member is checked."""
+    """(verdict, reason, member) for a zipped site: every text member is checked."""
     try:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
@@ -150,9 +161,9 @@ def scan_zip(path):
                     continue
                 with z.open(info) as fh:
                     data = fh.read(MAX_TEXT)
-                reason = scan_bytes(data, info.filename)
-                if reason:
-                    return True, reason, info.filename
+                verdict, reason = scan_bytes(data, info.filename)
+                if verdict:
+                    return verdict, reason, info.filename
     except (zipfile.BadZipFile, OSError, RuntimeError):
-        return False, "", ""
-    return False, "", ""
+        return "", "", ""
+    return "", "", ""
