@@ -8,7 +8,7 @@ from telegram.ext import ContextTypes
 import config
 import util
 from handlers_owner import panel_kb
-from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME, SITE_COST
+from db import DEFAULT_WELCOME as DB_DEFAULT_WELCOME, SITE_COST, UPLOAD_COST
 from handlers_user import _syntax_check, send_files_list
 from runner import extract_token
 
@@ -62,6 +62,54 @@ def _dur_kb(prefix, uid, lang):
     btns = [InlineKeyboardButton(lbl, callback_data="%s:%d:%s:%d" % (prefix, uid, lang, d))
             for d, lbl in DAYS]
     return InlineKeyboardMarkup([btns[:4], btns[4:]])
+
+
+async def _do_replace(q, ctx, db, runner, uid, u):
+    """Swap the pending upload into the existing entry, keeping its settings."""
+    pend = ctx.user_data.pop("replace", None)
+    if not pend:
+        await q.message.reply_text(
+            "مفيش ملف مستني استبدال. ارفع الملف تاني.")
+        return
+    idx = pend.get("idx")
+    if idx is None or idx >= len(u.get("files", [])) \
+            or u["files"][idx]["name"] != pend["name"]:
+        try:
+            os.remove(pend["tmp"])
+        except OSError:
+            pass
+        await q.message.reply_text(
+            "الملف اتغير من مكانه. ارفعه تاني عشان نستبدله.")
+        return
+    meta = u["files"][idx]
+    name = meta["name"]
+    was_running = runner.is_running(uid, name)
+    if was_running:
+        try:
+            await runner.stop(uid, name)
+        except Exception:
+            pass
+    target = os.path.join(util.user_dir(uid), name)
+    try:
+        os.replace(pend["tmp"], target)
+        os.chmod(target, 0o644)
+    except OSError as e:
+        await q.message.reply_text("الاستبدال فشل: %r" % e)
+        return
+    meta["file_id"] = pend["file_id"]
+    meta["size"] = pend["size"]
+    meta["lang"] = pend["lang"]
+    meta["running"] = False
+    cost = ""
+    if not (db.is_owner(uid) or db.pro_active(u)):
+        u["points"] = u.get("points", 0) - UPLOAD_COST
+        cost = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
+    db.mark()
+    await q.message.reply_text(
+        "تم استبدال %s بالنسخة الجديدة، ونفس الإعدادات فضلت زي ما هي.%s%s"
+        % (name, "\nالنسخة القديمة كانت شغالة واتوقفت، شغّلها تاني."
+           if was_running else "", cost))
+    await _show_files(q, db, runner, uid, u)
 
 
 async def _show_files(q, db, runner, uid, u):
@@ -136,6 +184,20 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("f:") and u:
         act, _, idx_s = data[2:].partition(":")
+        if act == "replace":
+            await _do_replace(q, ctx, db, runner, uid, u)
+            return
+        if act == "replacecancel":
+            pend = ctx.user_data.pop("replace", None)
+            if pend and pend.get("tmp"):
+                try:
+                    os.remove(pend["tmp"])
+                except OSError:
+                    pass
+            await q.message.reply_text(
+                "اتلغى الاستبدال، والنسخة القديمة زي ما هي.")
+            await _show_files(q, db, runner, uid, u)
+            return
         if act == "back":
             await _show_files(q, db, runner, uid, u)
             return
