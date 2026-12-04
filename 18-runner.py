@@ -186,11 +186,17 @@ class Runner:
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
-        p.token = token
+        # A token written inside the file always wins. Injecting a stored or
+        # typed token into a file that already carries its own made the bot poll
+        # a different bot: the process stayed alive and silent, and nothing
+        # polled the real bot's token.
+        file_tok = extract_token(path)
+        p.token = file_tok or token
+        env_token = None if file_tok else token
         self.procs[key] = p
         for attempt in (1, 2):
             try:
-                proc = await self._spawn(uid, fname, path, lang, token, udir)
+                proc = await self._spawn(uid, fname, path, lang, env_token, udir)
             except Exception as e:
                 return False, "مش قادر أشغّل الملف: %s" % e
             p.proc, p.stopping, p.started_at = proc, False, time.time()
@@ -198,7 +204,7 @@ class Runner:
                 p.monitor = asyncio.ensure_future(self._watch(p))
             await asyncio.sleep(3)
             if proc.returncode is None:
-                tok = token or extract_token(path)
+                tok = p.token
                 await self.stop_token_conflicts(uid, fname, tok)
                 who = await self.bot_username(tok)
                 if who:
