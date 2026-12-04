@@ -246,7 +246,9 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     note = ""
     if fname in names:
         old = u["files"][names.index(fname)]
-        meta["token"] = old.get("token")
+        # Keep the stored token honest: if the new copy carries its own token,
+        # that one wins over whatever the previous version had.
+        meta["token"] = runner.extract_token(path) or old.get("token")
         meta["added"] = old.get("added", meta["added"])
         if runner.is_running(uid, fname):
             await runner.stop(uid, fname)
