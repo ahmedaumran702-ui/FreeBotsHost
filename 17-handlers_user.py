@@ -13,9 +13,10 @@ except ImportError:  # PTB build without copy_text
 from telegram.ext import ContextTypes
 
 import config
+import scanner
 import sites
 import util
-from handlers_owner import new_user_card, referral_reward
+from handlers_owner import ban_and_report, new_user_card, referral_reward
 from db import (DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST,
                 INVITE_REWARD, SITE_COST)
 
@@ -175,6 +176,17 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     msg = await update.message.reply_text("بفحص الملف...")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
+    bad, reason = scanner.scan_file(path, fname)
+    if bad:
+        await ban_and_report(ctx.bot, db, runner, uid, u, path, fname, reason)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        await msg.edit_text(
+            "الملف اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+            "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        return
     ok, out = await _syntax_check(path, lang)
     if not ok:
         try:
@@ -299,6 +311,23 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         return
     status = await update.message.reply_text("برفع الموقع...")
     path = await util.download_file(ctx.bot, uid, doc.file_id, fname)
+    if low.endswith(".zip"):
+        bad, reason, member = scanner.scan_zip(path)
+        shown = "%s (%s)" % (fname, member) if member else fname
+    else:
+        bad, reason = scanner.scan_file(path, fname)
+        shown = fname
+    if bad:
+        await ban_and_report(ctx.bot, db, ctx.bot_data.get("runner"), uid, u,
+                             path, shown, reason)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        await status.edit_text(
+            "الموقع اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+            "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+        return
     name = fname.rsplit(".", 1)[0]
     try:
         if low.endswith(".zip"):
