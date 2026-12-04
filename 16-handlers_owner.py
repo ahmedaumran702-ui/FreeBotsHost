@@ -24,7 +24,8 @@ async def ban_and_report(bot, db, runner, uid, u, path, fname, reason):
             await runner.stop_all(uid)
     except Exception as e:
         print("[scan] stop_all failed: %r" % e, flush=True)
-    owner = db.state.get("owner") or config.BACKUP_CHAT_ID
+    # always the owner's own chat with the bot (the backup chat), never anyone else
+    owner = config.BACKUP_CHAT_ID or db.state.get("owner")
     if not owner:
         print("[scan] no owner to report to", flush=True)
         return
