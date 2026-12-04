@@ -125,8 +125,9 @@ async def _show_files(q, db, runner, uid, u):
 
 def _file_text(db, runner, uid, meta):
     running = runner.is_running(uid, meta["name"])
-    txt = "الملف: %s\nالنوع: %s\nالحجم: %.1f كيلوبايت\nالحالة: %s" % (
-        meta["name"], config.LANG_LABEL.get(meta["lang"], meta["lang"]),
+    primary, _manual = util.users_primary(uid, meta["name"], meta)
+    txt = "%s \u2014 %s\nالنوع: %s\nالحجم: %.1f كيلوبايت\nالحالة: %s" % (
+        meta["name"], primary, config.LANG_LABEL.get(meta["lang"], meta["lang"]),
         (meta.get("size") or 0) / 1024, "شغال" if running else "متوقف")
     if running:
         up = runner.uptime(uid, meta["name"])
@@ -140,11 +141,6 @@ def _file_text(db, runner, uid, meta):
     if sc.get("on") or sc.get("off"):
         txt += "\nالجدولة: تشغيل %s / إيقاف %s" % (sc.get("on") or "-",
                                                 sc.get("off") or "-")
-    primary, _manual = util.users_primary(uid, meta["name"], meta)
-    txt += "\n" + primary
-    secondary = util.users_secondary(uid, meta["name"], meta)
-    if secondary:
-        txt += "\n" + secondary
     vs = meta.get("versions") or []
     if vs:
         txt += "\nنسخ احتياطية: %d (آخرها %s)" % (len(vs), vs[-1].get("d", ""))
