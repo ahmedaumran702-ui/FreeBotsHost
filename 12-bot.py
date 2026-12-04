@@ -191,6 +191,68 @@ async def _health(request):
 _TOK_RE = re.compile(r"\d{6,10}:[A-Za-z0-9_-]{30,}")
 
 
+def _proc_rows():
+    rows = []
+    try:
+        with open("/proc/uptime") as f:
+            up = float(f.read().split()[0])
+    except Exception:
+        up = 0.0
+    now = time.time()
+    try:
+        hz = int(os.sysconf("SC_CLK_TCK")) or 100
+    except Exception:
+        hz = 100
+    try:
+        names = os.listdir("/proc")
+    except Exception:
+        return rows
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/" + name + "/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+            if not cmd:
+                continue
+            low = cmd.lower()
+            if "python" not in low and "php" not in low:
+                continue
+            with open("/proc/" + name + "/stat") as f:
+                st = f.read()
+            rp = st.rfind(")")
+            fld = st[rp + 2:].split()
+            ppid = int(fld[1])
+            started = int(now - up + int(fld[19]) / hz)
+            rows.append((int(name), ppid, started, cmd))
+        except Exception:
+            continue
+    rows.sort()
+    return rows
+
+
+async def _ps_dump():
+    last = None
+    while True:
+        try:
+            rows = _proc_rows()
+            sig = tuple((pid, started, cmd[:120]) for pid, ppid, started, cmd in rows)
+            if sig != last:
+                last = sig
+                print("[ps] host_pid=%d count=%d" % (os.getpid(), len(rows)))
+                for pid, ppid, started, cmd in rows[:40]:
+                    ts = time.strftime("%H:%M:%S", time.localtime(started))
+                    print("[ps] pid=%d ppid=%d start=%s %s" % (pid, ppid, ts, _TOK_RE.sub("[token]", cmd)[:400]))
+                try:
+                    keys = sorted(os.listdir("/tmp/hostbot/users"))
+                except Exception:
+                    keys = []
+                print("[ps] users_dirs=%s" % (",".join(keys) if keys else "none"))
+        except Exception as e:
+            print("[ps] failed: %r" % (e,))
+        await asyncio.sleep(90)
+
+
 async def _log_mirror(runner):
     offsets = {}
     sigged = set()
@@ -346,6 +408,8 @@ async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
     app.bot_data["boot_ts"] = time.time()
+    asyncio.create_task(_ps_dump())
+    asyncio.create_task(runner.watchdog())
     if os.environ.get("DIAG") == "1":
         asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
