@@ -5,7 +5,8 @@ import re
 import time
 
 from aiohttp import web
-from telegram import BotCommand, BotCommandScopeChat, Update
+from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton,
+                      InlineKeyboardMarkup, Update)
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
@@ -404,12 +405,167 @@ async def _ytdlp_update():
         print("[ytdlp] update failed: %r" % e, flush=True)
 
 
+def _file_index(u, fname):
+    for i, m in enumerate((u or {}).get("files", [])):
+        if m.get("name") == fname:
+            return i
+    return None
+
+
+async def _crash_alert(app, uid, fname, code, tail):
+    """«بوتك وقف، الخطأ كذا» with a button that starts it again."""
+    db = app.bot_data["db"]
+    u = db.user(uid)
+    idx = _file_index(u, fname)
+    import html as _html
+    body = (tail or "").strip() or "مفيش سجلات متسجلة."
+    txt = ("بوتك وقف يا صاحب البوت. الخطأ كذا:\n<pre>%s</pre>\n"
+           "لو مشتغلش لوحده، دوس الزرار اللي تحت."
+           % _html.escape(body[-1200:], quote=False))
+    kb = None
+    if idx is not None:
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("شغّله تاني", callback_data="f:restart:%d" % idx)]])
+    try:
+        await app.bot.send_message(uid, txt, parse_mode="HTML", reply_markup=kb)
+    except Exception as e:
+        print("[crash] alert failed: %r" % (e,), flush=True)
+
+
+async def _sched_loop(app):
+    """Start and stop a bot at the times its owner set, in Egypt time."""
+    import datetime
+    db = app.bot_data["db"]
+    runner = app.bot_data["runner"]
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Africa/Cairo")
+    except Exception as e:
+        print("[sched] no tz database, falling back to UTC+2: %r" % (e,), flush=True)
+        tz = datetime.timezone(datetime.timedelta(hours=2))
+    fired = {}
+    while True:
+        await asyncio.sleep(30)
+        try:
+            now = datetime.datetime.now(tz)
+            hhmm, day = now.strftime("%H:%M"), now.strftime("%Y-%m-%d")
+        except Exception:
+            continue
+        for k in list(db.state["users"].keys()):
+            u = db.state["users"].get(k) or {}
+            try:
+                uid = int(k)
+            except (TypeError, ValueError):
+                continue
+            for m in u.get("files", []):
+                sc = m.get("sched") or {}
+                for which in ("on", "off"):
+                    if not sc.get(which) or sc[which] != hhmm:
+                        continue
+                    mark = "%s|%s|%s" % (k, m["name"], which)
+                    if fired.get(mark) == day:
+                        continue
+                    fired[mark] = day
+                    try:
+                        if which == "on":
+                            if runner.is_running(uid, m["name"]):
+                                continue
+                            await util.ensure_files(app.bot, uid, u)
+                            path = os.path.join(util.user_dir(uid), m["name"])
+                            ok, msg = await runner.start(
+                                uid, m["name"], path, m["lang"], m.get("token"),
+                                env_vars=m.get("env"))
+                            m["running"] = ok
+                            db.mark()
+                            await app.bot.send_message(
+                                uid, "الجدولة شغّلت %s. %s" % (m["name"], msg))
+                        else:
+                            if not runner.is_running(uid, m["name"]):
+                                continue
+                            await runner.stop(uid, m["name"])
+                            m["running"] = False
+                            db.mark()
+                            await app.bot.send_message(
+                                uid, "الجدولة وقّفت %s." % m["name"])
+                    except Exception as e:
+                        print("[sched] %s failed: %r" % (mark, e), flush=True)
+
+
+async def _mem_loop(app):
+    """Warn once an hour when a running bot goes over its plan's memory."""
+    db = app.bot_data["db"]
+    runner = app.bot_data["runner"]
+    sent = {}
+    while True:
+        await asyncio.sleep(300)
+        for k in list(db.state["users"].keys()):
+            u = db.state["users"].get(k) or {}
+            try:
+                uid = int(k)
+            except (TypeError, ValueError):
+                continue
+            limit = config.MEM_PRO_MB if db.pro_active(u) else config.MEM_FREE_MB
+            for m in u.get("files", []):
+                if not runner.is_running(uid, m["name"]):
+                    continue
+                mb = runner.proc_mem_mb(uid, m["name"])
+                if mb <= limit:
+                    continue
+                mark = "%s|%s" % (k, m["name"])
+                if time.time() - sent.get(mark, 0) < 3600:
+                    continue
+                sent[mark] = time.time()
+                try:
+                    await app.bot.send_message(
+                        uid,
+                        "بوتك %s بياخد %.0f ميجا رام، أكتر من حد خطتك (%d ميجا). "
+                        "لو السيرفر اتملى البوت ممكن يتقفل، فاقفل الملفات اللي "
+                        "مش محتاجها أو خفف شغل البوت."
+                        % (m["name"], mb, limit))
+                except Exception as e:
+                    print("[mem] warn failed: %r" % (e,), flush=True)
+
+
+async def _backup_loop(app):
+    """One copy of every hosted bot per day, kept in its owner's own chat."""
+    db = app.bot_data["db"]
+    while True:
+        await asyncio.sleep(1800)
+        try:
+            today = time.strftime("%Y-%m-%d")
+        except Exception:
+            continue
+        for k in list(db.state["users"].keys()):
+            u = db.state["users"].get(k) or {}
+            try:
+                uid = int(k)
+            except (TypeError, ValueError):
+                continue
+            done = 0
+            for m in u.get("files", []):
+                if m.get("backup_day") == today:
+                    continue
+                if done >= 25:          # never flood one owner's chat
+                    break
+                try:
+                    if await util.backup_file(app.bot, uid, u, m):
+                        done += 1
+                except Exception as e:
+                    print("[backup] %s/%s failed: %r" % (k, m.get("name"), e),
+                          flush=True)
+
+
 async def post_init(app: Application):
     db: DB = app.bot_data["db"]
     runner: Runner = app.bot_data["runner"]
     app.bot_data["boot_ts"] = time.time()
     asyncio.create_task(_ps_dump())
     asyncio.create_task(runner.watchdog())
+    runner.crash_handler = lambda uid, fname, code, tail: _crash_alert(
+        app, uid, fname, code, tail)
+    asyncio.create_task(_sched_loop(app))
+    asyncio.create_task(_mem_loop(app))
+    asyncio.create_task(_backup_loop(app))
     if os.environ.get("DIAG") == "1":
         asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
@@ -553,7 +709,8 @@ async def post_init(app: Application):
                 for m in wanted:
                     path = os.path.join(util.user_dir(uid), m["name"])
                     ok, _ = await runner.start(uid, m["name"], path, m["lang"],
-                                               m.get("token"))
+                                               m.get("token"),
+                                               env_vars=m.get("env"))
                     if not ok:
                         m["running"] = False
             except Exception as e:
