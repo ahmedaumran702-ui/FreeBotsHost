@@ -490,6 +490,36 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     await update.message.reply_text(reply)
 
 
+_AR_TO_ASCII = {ord(c): str(i) for i, c in enumerate(
+    "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669")}
+
+
+async def _users_input(update, ctx, db, runner, uid, u, idx, text):
+    try:
+        meta = u["files"][idx]
+    except IndexError:
+        await update.message.reply_text("الملف مش موجود.")
+        return
+    raw = (text or "").strip().translate(_AR_TO_ASCII)
+    raw = raw.replace(",", "").replace("\u066c", "").replace(" ", "")
+    if not raw.isdigit():
+        await update.message.reply_text(
+            "محتاج رقم صحيح. مثال: 115\n"
+            "ولو عايز ترجع للعدّ التلقائي، افتح لوحة الملف واضغط "
+            "«رجوع للعدّ التلقائي».")
+        return
+    n = int(raw)
+    if n > 100000000:
+        await update.message.reply_text("الرقم كبير أوي. ابعت رقم أصغر.")
+        return
+    meta["users_manual"] = n
+    db.mark()
+    await update.message.reply_text(
+        "تمام، %s هيعرض «%s»."
+        % (meta["name"], util.users_primary(uid, meta["name"], meta)[0]),
+        reply_markup=util.section_kb())
+
+
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 
 
@@ -586,6 +616,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ua = ctx.user_data.pop("user_await", None)
     if ua and ua[0] == "token":
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
+        return
+    if ua and ua[0] == "uset":
+        await _users_input(update, ctx, db, runner, uid, u, ua[1], text)
         return
     if ua and ua[0] == "env":
         await _env_input(update, ctx, db, runner, uid, u, ua[1], text)
