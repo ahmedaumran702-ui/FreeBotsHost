@@ -36,7 +36,7 @@ ABOUT_TEXT = ("بوت استضافة بوتات ومواقع تليجرام.\n"
               "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n\n"
               "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
               "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.\n\n"
-              "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها في ملفاتي وتشغّلها بنفسك.\n"
+              "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها بكلمة files وتشغّلها بنفسك.\n"
               "وكمان ارفع موقع جاهز (zip فيه index.html أو ملف HTML واحد) وتاخد رابط شغال.\n"
               "رفع البوت 5 نقاط، ورفع الموقع 10 نقاط.\n"
               "للمساعدة كلم صاحب البوت.")
@@ -98,7 +98,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             name=update.effective_user.first_name or "", id=uid,
             plan=plan, points=u.get("points", 0))
     await update.message.reply_text(
-        welcome, reply_markup=util.main_menu(db.is_admin(uid)))
+        welcome + "\n\n" + util.menu_hint(db.is_admin(uid)),
+        reply_markup=util.main_menu(db.is_admin(uid)))
     if db.is_owner(uid):
         await update.message.reply_text(
             "أنت مالك البوت: رفع الملفات والمواقع بلا حدود، ومفيش خصم نقاط "
@@ -252,7 +253,7 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         meta["added"] = old.get("added", meta["added"])
         if runner.is_running(uid, fname):
             await runner.stop(uid, fname)
-            note = "\nالنسخة القديمة كانت شغالة واتوقفت. شغّل الملف تاني من ملفاتي."
+            note = "\nالنسخة القديمة كانت شغالة واتوقفت. شغّل الملف تاني بكلمة files."
         u["files"][names.index(fname)] = meta
     else:
         u["files"].append(meta)
@@ -265,7 +266,7 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         u["points"] = u.get("points", 0) - UPLOAD_COST
         cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
     db.mark()
-    await msg.edit_text("الملف سليم واترفع: %s%s%s\nمش هيشتغل لوحده - شغّله من ملفاتي."
+    await msg.edit_text("الملف سليم واترفع: %s%s%s\nمش هيشتغل لوحده - شغّله بكلمة files."
                         % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
 
@@ -433,7 +434,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
 
 async def send_files_list(msg, db, runner, uid, u):
     if not u["files"]:
-        await msg.reply_text("مفيش ملفات لسه. ارفع ملف من زرار رفع ملف.")
+        await msg.reply_text("مفيش ملفات لسه. ارفع ملف بكلمة upload.")
         return
     max_files, _ = db.limits_for(uid, u)
     await msg.reply_text(
@@ -448,10 +449,10 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     except IndexError:
         await update.message.reply_text("الملف ده مش موجود دلوقتي.")
         return
-    menu_btns = {util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO, util.BTN_GIFT,
-                 util.BTN_INVITE, util.BTN_ACCOUNT, util.BTN_PANEL, util.BTN_TIPS,
-                 util.BTN_BACK, util.BTN_SITES}
-    if text in ("الغاء", "إلغاء", "cancel") or text in menu_btns:
+    menu_btns = {util.BTN_MENU, util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO,
+                 util.BTN_GIFT, util.BTN_INVITE, util.BTN_ACCOUNT,
+                 util.BTN_PANEL, util.BTN_TIPS, util.BTN_BACK, util.BTN_SITES}
+    if text in ("الغاء", "إلغاء", util.BTN_CANCEL) or util.norm(text) in menu_btns:
         await update.message.reply_text("اتلغى تغيير التوكن.")
         return
     if not re.match(TOKEN_RE, text):
@@ -612,8 +613,15 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
         return
     text = (update.message.text or "").strip()
+    word = util.norm(text)
 
     ua = ctx.user_data.pop("user_await", None)
+    if ua and (word == util.BTN_CANCEL
+               or (word in (util.BTN_MENU, util.BTN_BACK) and ua[0] != "env")):
+        await update.message.reply_text(
+            util.menu_hint(db.is_admin(uid)),
+            reply_markup=util.main_menu(db.is_admin(uid)))
+        return
     if ua and ua[0] == "token":
         await _token_input(update, ctx, db, runner, uid, u, ua[1], text)
         return
@@ -626,6 +634,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if ua and ua[0] == "sched":
         await _sched_input(update, ctx, db, runner, uid, u, ua[1], ua[2], text)
         return
+    if ua and ua[0] == "useful":
+        await _useful_input(update, ctx, db, uid, text)
+        return
+    if ua and ua[0] == "usefulch":
+        await _channel_input(update, ctx, db, uid, text)
+        return
     if ua and ua[0] == "site":
         ctx.user_data["user_await"] = ("site", 0)
         await update.message.reply_text(
@@ -633,13 +647,14 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             reply_markup=util.section_kb())
         return
 
-    if text == util.BTN_BACK:
-        if db.is_admin(uid):
-            return  # the owner's panel handler answers this one
+    if word == util.BTN_BACK and db.is_admin(uid):
+        return  # the owner's panel handler answers this one
+    if word in (util.BTN_MENU, util.BTN_BACK):
         await update.message.reply_text(
-            "القائمة الرئيسية", reply_markup=util.main_menu(False))
+            util.menu_hint(db.is_admin(uid)),
+            reply_markup=util.main_menu(db.is_admin(uid)))
         return
-    if text == util.BTN_TIPS:
+    if word == util.BTN_TIPS:
         await update.message.reply_text(
             "نصائح مهمة عشان البوت بتاعك يفضل شغال:\n"
             "1) لو بتستخدم مكتبة طلبات خام زي urllib، خلي مهلة الـ long-poll "
@@ -650,21 +665,33 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "5) حمّل نسخة من ملفك كل شوية من زرار تحميل نسخة.",
             reply_markup=util.section_kb())
         return
-    if text == util.BTN_UPLOAD:
+    if word == util.BTN_USEFUL:
+        bots = db.state["settings"].get("useful_bots") or []
+        await update.message.reply_text(
+            util.useful_text(bots, db.is_admin(uid)),
+            reply_markup=util.useful_kb(bots, db.is_admin(uid)))
+        return
+    if word == util.BTN_CHANNELS:
+        chs = db.state["settings"].get("useful_channels") or []
+        await update.message.reply_text(
+            util.channels_text(chs, db.is_admin(uid)),
+            reply_markup=util.channels_kb(chs, db.is_admin(uid)))
+        return
+    if word == util.BTN_UPLOAD:
         await update.message.reply_text(
             "عايز ترفع إيه؟\n\n"
-            "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من ملفاتي (5 نقاط).\n"
+            "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من كلمة files (5 نقاط).\n"
             "موقع: ملف zip فيه index.html أو ملف HTML واحد، وهيديك رابط جاهز (10 نقاط).",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("رفع بوت", callback_data="up:bot"),
                 InlineKeyboardButton("رفع موقع", callback_data="site:new")]]))
-    elif text == util.BTN_FILES:
+    elif word == util.BTN_FILES:
         await update.message.reply_text("ملفاتي",
                                         reply_markup=util.section_kb())
         await send_files_list(update.message, db, runner, uid, u)
-    elif text == util.BTN_SITES:
+    elif word == util.BTN_SITES:
         await _sites_section(update, ctx, db, uid, u)
-    elif text == util.BTN_ACCOUNT:
+    elif word == util.BTN_ACCOUNT:
         max_files, max_size = db.limits_for(uid, u)
         me = await ctx.bot.get_me()
         running = sum(1 for f in u["files"] if runner.is_running(uid, f["name"]))
@@ -682,7 +709,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                len(u.get("sites", [])),
                u.get("refs", 0), me.username, uid),
             parse_mode="HTML", reply_markup=util.section_kb())
-    elif text == util.BTN_INVITE:
+    elif word == util.BTN_INVITE:
         me = await ctx.bot.get_me()
         link = "https://t.me/%s?start=%d" % (me.username, uid)
         share = "https://t.me/share/url?url=%s&text=%s" % (
@@ -699,9 +726,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "رابط دعوتك الخاص:\n%s\n\nكل دعوة ناجحة = %d نقطة هدية.\n"
             "دعوت لحد دلوقتي: %d" % (link, INVITE_REWARD, u.get("refs", 0)),
             reply_markup=InlineKeyboardMarkup(rows))
-    elif text == util.BTN_GIFT:
+    elif word == util.BTN_GIFT:
         await _gift(update, db, u)
-    elif text == util.BTN_PRO:
+    elif word == util.BTN_PRO:
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("اشتراك بوتات (بايثون / PHP)",
                                   callback_data="pro:bots")],
@@ -717,8 +744,109 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             reply_markup=kb)
     elif not db.is_admin(uid):
         await update.message.reply_text(
-            "مش فاهم الطلب. اختار من القايمة تحت، أو ابعت /start لو القايمة مش ظاهرة.",
+            "مش فاهم الطلب.\nابعت كلمة من الكلمات دي:\n"
+            + util.menu_hint(False)
+            + "\nأو /start لو القايمة مش ظاهرة.",
             reply_markup=util.main_menu(False))
+
+
+USEFUL_MAX = 50
+
+
+async def _useful_input(update, ctx, db, uid, text):
+    """The owner sends one bot username after pressing «إضافة بوت»."""
+    if not db.is_admin(uid):
+        await update.message.reply_text("البوتات المفيدة بيديرها المالك بس.")
+        return
+    if util.norm(text) in (util.MENU_WORDS + [util.BTN_MENU, util.BTN_BACK,
+                                              util.BTN_PANEL]):
+        await update.message.reply_text(
+            "اتلغى. مفيش حاجة اتضافت.",
+            reply_markup=util.main_menu(True))
+        return
+    uname = util.parse_username(text)
+    if not uname:
+        ctx.user_data["user_await"] = ("useful", 0)
+        await update.message.reply_text(
+            "اليوزر ده شكله غلط. ابعت يوزر البوت زي @MyBot أو https://t.me/MyBot، "
+            "أو ابعت cancel للإلغاء.")
+        return
+    s = db.state["settings"]
+    bots = s.setdefault("useful_bots", [])
+    if any((b.get("username") or "").lower() == uname.lower() for b in bots):
+        await update.message.reply_text("البوت ده مضاف أصلاً: @%s" % uname,
+                                        reply_markup=util.main_menu(True))
+        return
+    if len(bots) >= USEFUL_MAX:
+        await update.message.reply_text(
+            "القايمة وصلت الحد (%d بوت). شيل واحد قبل ما تضيف." % USEFUL_MAX,
+            reply_markup=util.main_menu(True))
+        return
+    title = None
+    try:
+        chat = await ctx.bot.get_chat("@" + uname)
+        title = getattr(chat, "title", None) or getattr(chat, "first_name", None)
+    except Exception:
+        pass
+    bots.append({"username": uname, "title": title or ("@" + uname),
+                 "added": int(time.time()), "by": uid})
+    db.mark()
+    await update.message.reply_text("اتضاف: @%s" % uname,
+                                    reply_markup=util.main_menu(True))
+    await update.message.reply_text(util.useful_text(bots, True),
+                                    reply_markup=util.useful_kb(bots, True))
+
+
+def _next_cid(chs):
+    return max([int(c.get("cid") or 0) for c in chs] + [0]) + 1
+
+
+async def _channel_input(update, ctx, db, uid, text):
+    """The owner sends one channel link after pressing «إضافة قناة»."""
+    if not db.is_admin(uid):
+        await update.message.reply_text("القنوات المفيدة بيديرها المالك بس.")
+        return
+    if util.norm(text) in (util.MENU_WORDS + [util.BTN_MENU, util.BTN_BACK,
+                                              util.BTN_PANEL]):
+        await update.message.reply_text(
+            "اتلغى. مفيش حاجة اتضافت.", reply_markup=util.main_menu(True))
+        return
+    url = util.parse_channel_link(text)
+    if not url:
+        ctx.user_data["user_await"] = ("usefulch", 0)
+        await update.message.reply_text(
+            "اللينك ده شكله غلط. ابعت لينك القناة زي https://t.me/mychannel "
+            "أو لينك دعوة زي https://t.me/+xxxxxxxx، أو ابعت cancel للإلغاء.")
+        return
+    s = db.state["settings"]
+    chs = s.setdefault("useful_channels", [])
+    if any((c.get("url") or "") == url for c in chs):
+        await update.message.reply_text("القناة دي مضافة أصلاً.",
+                                        reply_markup=util.main_menu(True))
+        return
+    if len(chs) >= USEFUL_MAX:
+        await update.message.reply_text(
+            "القايمة وصلت الحد (%d قناة). شيل واحدة قبل ما تضيف." % USEFUL_MAX,
+            reply_markup=util.main_menu(True))
+        return
+    cid = _next_cid(chs)
+    title = None
+    name = util.channel_name(url)
+    if name:
+        try:
+            chat = await ctx.bot.get_chat("@" + name)
+            title = getattr(chat, "title", None) or ("@" + name)
+        except Exception:
+            title = "@" + name
+    if not title:
+        title = "قناة دعوة %d" % cid
+    chs.append({"cid": cid, "url": url, "title": title,
+                "added": int(time.time()), "by": uid})
+    db.mark()
+    await update.message.reply_text("اتضافت: %s" % title,
+                                    reply_markup=util.main_menu(True))
+    await update.message.reply_text(util.channels_text(chs, True),
+                                    reply_markup=util.channels_kb(chs, True))
 
 
 async def _gift(update, db, u):
