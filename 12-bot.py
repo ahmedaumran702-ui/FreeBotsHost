@@ -23,9 +23,9 @@ DESC_SHORT = ("استضف بوتاتك ومواقعك: بايثون وPHP ومو
               "خطة مجانية وخطة Pro.")
 DESC_LONG = ("استضافة بوتات تليجرام ومواقع - خطة مجانية وخطة Pro:\n"
              "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
-             "وراجع سجلاتها من قايمة ملفاتي.\n"
+             "وراجع سجلاتها من كلمة files.\n"
              "وكمان ارفع موقع جاهز (ملف zip فيه index.html أو ملف HTML واحد) "
-             "وهتاخد رابط شغال على طول من زرار مواقعي.\n"
+             "وهتاخد رابط شغال على طول من كلمة sites.\n"
              "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
              "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.")
 
@@ -77,9 +77,27 @@ def _net_diag():
     print("[netdiag] done", flush=True)
 
 
+# The words a user can type at any time, with the Arabic line that explains
+# each one in Telegram's command list. Order = the order they are met.
+WORD_COMMANDS = [
+    ("menu", "القائمة الرئيسية"),
+    ("upload", "رفع بوت أو موقع"),
+    ("files", "ملفاتي"),
+    ("sites", "مواقعي"),
+    ("account", "حسابي"),
+    ("invite", "رابط الدعوة"),
+    ("gift", "الهدية اليومية"),
+    ("pro", "الاشتراكات"),
+    ("tips", "نصائح"),
+    ("useful", "بوتات مفيدة"),
+    ("channels", "قنوات مفيدة"),
+]
+
+
 async def refresh_commands(bot, owner):
-    base = [BotCommand("start", "تشغيل البوت"),
-            BotCommand("about", "عن البوت")]
+    base = ([BotCommand("start", "تشغيل البوت")]
+            + [BotCommand(w, d) for w, d in WORD_COMMANDS]
+            + [BotCommand("about", "عن البوت")])
     await bot.set_my_commands(base)
     if owner:
         try:
@@ -654,7 +672,7 @@ async def post_init(app: Application):
                                 int(k), "انتهى اشتراك استضافة المواقع بتاعك.\n"
                                         "المواقع اللي رفعتها لسه شغالة، لكن الحد "
                                         "بقى موقع واحد وحجم 3 ميجا، ورفع موقع جديد "
-                                        "محتاج اشتراك. تقدر تجدد من زرار اشتراك Pro.")
+                                        "محتاج اشتراك. تقدر تجدد من كلمة pro.")
                         except Exception:
                             pass
                     elif (su < 10 ** 10 - 1 and not u.get("site_warned")
@@ -688,7 +706,7 @@ async def post_init(app: Application):
                             await app.bot.send_message(
                                 int(k), "انتهى اشتراك Pro بتاعك ورجعت للخطة المجانية.\n"
                                         "البوتات اللي كانت شغالة اتوقفت تلقائيًا.\n"
-                                        "تقدر تجدّد في أي وقت من زرار اشتراك Pro.")
+                                        "تقدر تجدّد في أي وقت من كلمة pro.")
                         except Exception:
                             pass
                     elif (until < 10 ** 10 - 1 and not u.get("pro_warned")
@@ -774,6 +792,8 @@ def main():
         if db2.is_admin(update.effective_user.id):
             await handlers_owner.show_panel(update.message, db2)
     app.add_handler(CommandHandler("panel", cmd_panel))
+    for _word, _desc in WORD_COMMANDS:
+        app.add_handler(CommandHandler(_word, handlers_user.on_text))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
                                    handlers_owner.owner_text), group=0)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
@@ -782,7 +802,7 @@ def main():
                                    handlers_user.on_document), group=1)
     app.add_error_handler(_on_error)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback,
-                                         pattern=r"^(sub|f|pro|own|site|up):"),
+                                         pattern=r"^(sub|f|pro|own|site|up|us|uc):"),
                     group=1)
     app.add_handler(CallbackQueryHandler(callbacks.on_callback_admin,
                                          pattern=r"^(u|o):"), group=1)
