@@ -156,13 +156,15 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not db.is_admin(uid):
         return
     text = (update.message.text or "").strip()
+    word = util.norm(text)
     awaiting = ctx.user_data.pop("await", None)
 
-    if text == util.BTN_BACK:
+    if word == util.BTN_BACK:
         await update.message.reply_text(
-            "القائمة الرئيسية", reply_markup=util.main_menu(db.is_admin(uid)))
+            util.menu_hint(db.is_admin(uid)),
+            reply_markup=util.main_menu(db.is_admin(uid)))
         return
-    if text == util.BTN_PANEL:
+    if word == util.BTN_PANEL:
         await update.message.reply_text("لوحة التحكم",
                                         reply_markup=util.section_kb())
         await show_panel(update.message, db)
