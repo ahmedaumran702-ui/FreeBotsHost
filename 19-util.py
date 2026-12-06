@@ -1,26 +1,172 @@
 import json
 import os
+import re
 import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
 
 import config
 
-BTN_UPLOAD = "رفع ملف"
-BTN_FILES = "ملفاتي"
-BTN_PRO = "اشتراك Pro"
-BTN_GIFT = "الهدية اليومية"
-BTN_INVITE = "رابط الدعوة"
-BTN_ACCOUNT = "حسابي"
-BTN_PANEL = "لوحة التحكم"
-BTN_TIPS = "نصائح"
-BTN_SITES = "مواقعي"
-BTN_BACK = "رجوع"
+# Navigation is English command words: the user can type any of them at any
+# time, and the keyboards carry the same words as buttons.
+BTN_MENU = "menu"
+BTN_UPLOAD = "upload"
+BTN_FILES = "files"
+BTN_PRO = "pro"
+BTN_GIFT = "gift"
+BTN_INVITE = "invite"
+BTN_ACCOUNT = "account"
+BTN_PANEL = "panel"
+BTN_TIPS = "tips"
+BTN_SITES = "sites"
+BTN_USEFUL = "useful"
+BTN_CHANNELS = "channels"
+BTN_BACK = "back"
+BTN_CANCEL = "cancel"
+
+# In the order a user meets them on the start panel.
+MENU_WORDS = [BTN_UPLOAD, BTN_FILES, BTN_SITES, BTN_ACCOUNT,
+              BTN_INVITE, BTN_GIFT, BTN_PRO, BTN_TIPS, BTN_USEFUL,
+              BTN_CHANNELS]
+
+
+# Old Arabic button labels that are still sitting on users' keyboards keep
+# working while the bot itself only ever sends English words.
+LEGACY = {
+    "رفع ملف": BTN_UPLOAD,
+    "ملفاتي": BTN_FILES,
+    "اشتراك pro": BTN_PRO,
+    "الهدية اليومية": BTN_GIFT,
+    "رابط الدعوة": BTN_INVITE,
+    "حسابي": BTN_ACCOUNT,
+    "لوحة التحكم": BTN_PANEL,
+    "نصائح": BTN_TIPS,
+    "مواقعي": BTN_SITES,
+    "رجوع": BTN_BACK,
+}
+
+
+def norm(text):
+    """A typed word -> its command word: 'Menu ', '/menu', '/menu@bot'."""
+    t = (text or "").strip().lower()
+    if t.startswith("/"):
+        t = t[1:].strip().split("@", 1)[0].strip()
+    return LEGACY.get(t, t)
+
+
+def menu_hint(admin=False):
+    """The Arabic line that lists the words a user can send."""
+    words = list(MENU_WORDS)
+    if admin:
+        words.append(BTN_PANEL)
+    return "ابعت كلمة من دول:\n" + "  ".join(words)
+
+
+_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
+
+
+def parse_username(text):
+    """'@MyBot', 'MyBot', 'https://t.me/MyBot' -> 'MyBot', else None."""
+    t = (text or "").strip()
+    m = re.search(r"(?:https?://)?t\.me/([A-Za-z0-9_]+)", t)
+    if m:
+        t = m.group(1)
+    t = t.lstrip("@").strip()
+    return t if _USERNAME_RE.match(t) else None
+
+
+def useful_text(bots, admin=False):
+    """The useful-bots screen body. Arabic; only the command words are English."""
+    if not bots:
+        if admin:
+            return ("مفيش بوتات مضافة لسه.\n"
+                    "دوس «إضافة بوت» وابعت يوزر البوت اللي عايز تضيفه.")
+        return "مفيش بوتات مضافة دلوقتي. تعالى تاني بعدين."
+    if admin:
+        return ("بوتات مفيدة\nالعدد: %d\n"
+                "دوس «حذف» عشان تشيل بوت، أو «إضافة بوت» عشان تزود واحد."
+                % len(bots))
+    return "بوتات مفيدة\nدوس على أي بوت يفتحه."
+
+
+def useful_kb(bots, admin=False):
+    """One row per bot: the bot itself (a link that opens it), and delete for the owner."""
+    rows = []
+    for b in bots:
+        uname = (b or {}).get("username")
+        if not uname:
+            continue
+        title = (b.get("title") or ("@" + uname))[:40]
+        row = [InlineKeyboardButton(title, url="https://t.me/%s" % uname)]
+        if admin:
+            row.append(InlineKeyboardButton("حذف", callback_data="us:del:%s" % uname))
+        rows.append(row)
+    if admin:
+        rows.append([InlineKeyboardButton("إضافة بوت", callback_data="us:add")])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+_LINK_RE = re.compile(r"(?:https?://)?(?:t|telegram)\.me/([A-Za-z0-9_+/-]+)",
+                      re.I)
+
+
+def parse_channel_link(text):
+    """A channel link -> 'https://t.me/...'. Public names and invite links."""
+    m = _LINK_RE.search(text or "")
+    if not m:
+        return None
+    tail = m.group(1).strip("/")
+    if tail.lower().startswith("joinchat/"):
+        tail = "+" + tail[len("joinchat/"):]
+    if tail.startswith("+"):
+        h = tail[1:]
+        return "https://t.me/+" + h if re.match(r"^[A-Za-z0-9_-]{8,64}$", h) else None
+    return "https://t.me/" + tail if _USERNAME_RE.match(tail) else None
+
+
+def channel_name(url):
+    """'https://t.me/name' -> 'name'; an invite link -> None."""
+    if not url:
+        return None
+    tail = url.rsplit("/", 1)[-1]
+    return None if tail.startswith("+") else tail
+
+
+def channels_text(chs, admin=False):
+    """The useful-channels screen body. Arabic; only command words are English."""
+    if not chs:
+        if admin:
+            return ("مفيش قنوات مضافة لسه.\n"
+                    "دوس «إضافة قناة» وابعت لينك القناة.")
+        return "مفيش قنوات مضافة دلوقتي. تعالى تاني بعدين."
+    if admin:
+        return ("قنوات مفيدة\nالعدد: %d\n"
+                "دوس «حذف» عشان تشيل قناة، أو «إضافة قناة» عشان تزود واحدة."
+                % len(chs))
+    return "قنوات مفيدة\nدوس على أي قناة تفتحها."
+
+
+def channels_kb(chs, admin=False):
+    """One row per channel: the channel itself (a link that opens it), and delete."""
+    rows = []
+    for c in chs:
+        url = (c or {}).get("url")
+        if not url:
+            continue
+        title = (c.get("title") or url)[:40]
+        row = [InlineKeyboardButton(title, url=url)]
+        if admin:
+            row.append(InlineKeyboardButton(
+                "حذف", callback_data="uc:del:%s" % (c.get("cid") or 0)))
+        rows.append(row)
+    if admin:
+        rows.append([InlineKeyboardButton("إضافة قناة", callback_data="uc:add")])
+    return InlineKeyboardMarkup(rows) if rows else None
 
 
 def section_kb():
-    """Minimal keyboard while inside a section: only a back button."""
-    return ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
+    """Minimal keyboard while inside a section: menu and back."""
+    return ReplyKeyboardMarkup([[BTN_MENU, BTN_BACK]], resize_keyboard=True)
 
 
 def main_menu(admin=False):
@@ -29,6 +175,7 @@ def main_menu(admin=False):
         [BTN_ACCOUNT, BTN_INVITE],
         [BTN_SITES, BTN_PRO],
         [BTN_GIFT, BTN_TIPS],
+        [BTN_USEFUL, BTN_CHANNELS],
     ]
     if admin:
         rows.append([BTN_PANEL])
