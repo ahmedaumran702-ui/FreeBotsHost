@@ -7,8 +7,10 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 
 import config
 
-# Navigation is English command words: the user can type any of them at any
-# time, and the keyboards carry the same words as buttons.
+# The command words are English: that is what the handlers match on and what a
+# user can type. The reply-keyboard buttons show Arabic labels; Telegram sends
+# the label text back as the message, so norm() maps every label onto its word
+# and a press lands on exactly the same handler as typing the word.
 BTN_MENU = "menu"
 BTN_UPLOAD = "upload"
 BTN_FILES = "files"
@@ -30,28 +32,53 @@ MENU_WORDS = [BTN_UPLOAD, BTN_FILES, BTN_SITES, BTN_ACCOUNT,
               BTN_CHANNELS]
 
 
-# Old Arabic button labels that are still sitting on users' keyboards keep
-# working while the bot itself only ever sends English words.
-LEGACY = {
-    "رفع ملف": BTN_UPLOAD,
-    "ملفاتي": BTN_FILES,
-    "اشتراك pro": BTN_PRO,
-    "الهدية اليومية": BTN_GIFT,
-    "رابط الدعوة": BTN_INVITE,
-    "حسابي": BTN_ACCOUNT,
-    "لوحة التحكم": BTN_PANEL,
-    "نصائح": BTN_TIPS,
-    "مواقعي": BTN_SITES,
-    "رجوع": BTN_BACK,
+# What the buttons show. The keyboard is Arabic; the words above are what the
+# bot works with.
+LBL_MENU = "القائمة الرئيسية"
+LBL_UPLOAD = "رفع ملف"
+LBL_FILES = "ملفاتي"
+LBL_PRO = "اشتراك Pro"
+LBL_GIFT = "الهدية اليومية"
+LBL_INVITE = "رابط الدعوة"
+LBL_ACCOUNT = "حسابي"
+LBL_PANEL = "لوحة التحكم"
+LBL_TIPS = "نصائح"
+LBL_SITES = "مواقعي"
+LBL_USEFUL = "بوتات مفيدة"
+LBL_CHANNELS = "قنوات مفيدة"
+LBL_BACK = "رجوع"
+LBL_CANCEL = "إلغاء"
+
+# label or word -> command word
+ALIASES = {
+    LBL_MENU: BTN_MENU, BTN_MENU: BTN_MENU,
+    LBL_UPLOAD: BTN_UPLOAD, BTN_UPLOAD: BTN_UPLOAD,
+    LBL_FILES: BTN_FILES, BTN_FILES: BTN_FILES,
+    LBL_SITES: BTN_SITES, BTN_SITES: BTN_SITES,
+    LBL_ACCOUNT: BTN_ACCOUNT, BTN_ACCOUNT: BTN_ACCOUNT,
+    LBL_INVITE: BTN_INVITE, BTN_INVITE: BTN_INVITE,
+    LBL_GIFT: BTN_GIFT, BTN_GIFT: BTN_GIFT,
+    LBL_PRO: BTN_PRO, BTN_PRO: BTN_PRO,
+    LBL_TIPS: BTN_TIPS, BTN_TIPS: BTN_TIPS,
+    LBL_USEFUL: BTN_USEFUL, BTN_USEFUL: BTN_USEFUL,
+    LBL_CHANNELS: BTN_CHANNELS, BTN_CHANNELS: BTN_CHANNELS,
+    LBL_PANEL: BTN_PANEL, BTN_PANEL: BTN_PANEL,
+    LBL_BACK: BTN_BACK, BTN_BACK: BTN_BACK,
+    LBL_CANCEL: BTN_CANCEL, "الغاء": BTN_CANCEL, BTN_CANCEL: BTN_CANCEL,
 }
+# lookup happens on lowercased text, and one label carries a capital letter
+ALIASES = {k.lower(): v for k, v in ALIASES.items()}
 
 
 def norm(text):
-    """A typed word -> its command word: 'Menu ', '/menu', '/menu@bot'."""
+    """A button label or a typed word -> the command word.
+
+    'ملفاتي', 'files', 'Files ', '/files', '/files@bot' all give 'files'.
+    """
     t = (text or "").strip().lower()
     if t.startswith("/"):
         t = t[1:].strip().split("@", 1)[0].strip()
-    return LEGACY.get(t, t)
+    return ALIASES.get(t, t)
 
 
 def menu_hint(admin=False):
@@ -166,19 +193,19 @@ def channels_kb(chs, admin=False):
 
 def section_kb():
     """Minimal keyboard while inside a section: menu and back."""
-    return ReplyKeyboardMarkup([[BTN_MENU, BTN_BACK]], resize_keyboard=True)
+    return ReplyKeyboardMarkup([[LBL_MENU, LBL_BACK]], resize_keyboard=True)
 
 
 def main_menu(admin=False):
     rows = [
-        [BTN_UPLOAD, BTN_FILES],
-        [BTN_ACCOUNT, BTN_INVITE],
-        [BTN_SITES, BTN_PRO],
-        [BTN_GIFT, BTN_TIPS],
-        [BTN_USEFUL, BTN_CHANNELS],
+        [LBL_UPLOAD, LBL_FILES],
+        [LBL_ACCOUNT, LBL_INVITE],
+        [LBL_SITES, LBL_PRO],
+        [LBL_GIFT, LBL_TIPS],
+        [LBL_USEFUL, LBL_CHANNELS],
     ]
     if admin:
-        rows.append([BTN_PANEL])
+        rows.append([LBL_PANEL])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
