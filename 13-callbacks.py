@@ -114,7 +114,7 @@ async def _do_replace(q, ctx, db, runner, uid, u):
 
 async def _show_files(q, db, runner, uid, u):
     if not u["files"]:
-        await _edit(q, "مفيش ملفات. ارفع ملف من زرار رفع ملف.")
+        await _edit(q, "مفيش ملفات. ارفع ملف بكلمة upload.")
         return
     max_files, _ = db.limits(u)
     await _edit(q,
@@ -449,6 +449,60 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 pass
             await q.message.reply_text("اتمسح: %s" % meta["name"])
             await _show_files(q, db, runner, uid, u)
+        return
+
+    # --- useful bots (owner-managed list) ---
+    if data.startswith("us:"):
+        act, _, uname = data[3:].partition(":")
+        if not db.is_admin(uid):
+            await q.message.reply_text("البوتات المفيدة بيديرها المالك بس.")
+            return
+        s = db.state["settings"]
+        bots = s.setdefault("useful_bots", [])
+        if act == "add":
+            ctx.user_data["user_await"] = ("useful", 0)
+            await q.message.reply_text(
+                "ابعت يوزر البوت اللي عايز تضيفه، زي @MyBot أو https://t.me/MyBot.\n"
+                "أو ابعت cancel للإلغاء.")
+            return
+        if act == "del":
+            keep = [b for b in bots
+                    if (b.get("username") or "").lower() != uname.lower()]
+            if len(keep) == len(bots):
+                await q.message.reply_text("البوت مش موجود في القايمة.")
+                return
+            s["useful_bots"] = keep
+            db.mark()
+            await _edit(q, util.useful_text(keep, True),
+                        util.useful_kb(keep, True))
+            return
+        return
+
+    # --- useful channels (owner-managed list) ---
+    if data.startswith("uc:"):
+        act, _, cid = data[3:].partition(":")
+        if not db.is_admin(uid):
+            await q.message.reply_text("القنوات المفيدة بيديرها المالك بس.")
+            return
+        s = db.state["settings"]
+        chs = s.setdefault("useful_channels", [])
+        if act == "add":
+            ctx.user_data["user_await"] = ("usefulch", 0)
+            await q.message.reply_text(
+                "ابعت لينك القناة، زي https://t.me/mychannel "
+                "أو لينك دعوة زي https://t.me/+xxxxxxxx.\n"
+                "أو ابعت cancel للإلغاء.")
+            return
+        if act == "del":
+            keep = [c for c in chs if str(c.get("cid") or 0) != str(cid)]
+            if len(keep) == len(chs):
+                await q.message.reply_text("القناة مش موجودة في القايمة.")
+                return
+            s["useful_channels"] = keep
+            db.mark()
+            await _edit(q, util.channels_text(keep, True),
+                        util.channels_kb(keep, True))
+            return
         return
 
     if data == "up:bot":
