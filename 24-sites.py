@@ -32,6 +32,7 @@ def user_site_dir(uid, sid):
 
 
 def limits(pro, owner=False):
+    """(max sites, max bytes). A max of 0 means no per-user cap."""
     if owner:
         return config.OWNER_MAX_SITES, config.OWNER_MAX_BYTES
     if pro:
@@ -41,7 +42,7 @@ def limits(pro, owner=False):
 
 def validate_upload(u, is_pro, size, owner=False):
     max_sites, max_bytes = limits(is_pro, owner)
-    if len(u.get("sites", [])) >= max_sites:
+    if max_sites and len(u.get("sites", [])) >= max_sites:
         return False, ("وصلت للحد الأقصى (%d موقع). امسح موقع أو اشترك في Pro."
                        % max_sites)
     if size and size > max_bytes:
@@ -148,6 +149,9 @@ def find_site(state, uid, secret):
 
 
 def public_url(uid, site):
+    """Cloudflare sites carry their own public link; PHP sites stay on this host."""
+    if site.get("url"):
+        return site["url"]
     base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
     return "%s/s/%s/%s/" % (base, uid, site["secret"])
 
