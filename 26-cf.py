@@ -23,6 +23,9 @@ class CFError(Exception):
     pass
 
 
+LAST = {}          # last deployment result, for the boot selftest log
+
+
 def enabled():
     return bool(config.CLOUDFLARE_API_TOKEN and config.CLOUDFLARE_ACCOUNT_ID)
 
@@ -132,6 +135,11 @@ async def deploy(root, project):
     if not data.get("success"):
         errs = data.get("errors") or [{}]
         raise CFError((errs[0].get("message") or "deploy failed")[:160])
+    res = data.get("result") or {}
+    LAST.clear()
+    LAST.update({"id": res.get("id"), "stage": res.get("latest_stage"),
+                 "status": res.get("status"), "url": res.get("url"),
+                 "files": len(files), "assets": len(manifest)})
     return site_url(project), len(files)
 
 
@@ -196,4 +204,4 @@ async def selftest():
     # Keep the project when the page did not answer, so the link can be looked at.
     deleted = await delete_project(name) if ok else False
     return {"url": url, "files": count, "status": status,
-            "deleted": deleted, "ok": ok}
+            "deleted": deleted, "ok": ok, "dep": dict(LAST)}
