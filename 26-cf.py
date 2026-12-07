@@ -7,12 +7,12 @@ nothing and the link stays up while the free Render instance is asleep.
 PHP sites never come here: they keep running on the bot's own server.
 """
 import base64
-import hashlib
 import json
 import mimetypes
 import os
 
 import aiohttp
+from blake3 import blake3
 
 import config
 
@@ -100,9 +100,10 @@ async def deploy(root, project):
     manifest = {}
     for rel, content in sorted(files.items()):
         b64 = base64.b64encode(content).decode("ascii")
-        # Cloudflare keys assets by the content hash it computes itself: the
-        # first 32 hex chars of sha256 over the raw bytes.
-        h = hashlib.sha256(content).hexdigest()[:32]
+        # Cloudflare keys assets exactly like wrangler does: blake3 over the
+        # base64 body followed by the extension (no dot), hex, first 32 chars.
+        ext = os.path.splitext(rel)[1][1:]
+        h = blake3((b64 + ext).encode("utf-8")).hexdigest()[:32]
         manifest[rel] = h
         ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
         entries.append({"key": h, "value": b64, "base64": True,
