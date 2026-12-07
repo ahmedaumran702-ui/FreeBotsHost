@@ -174,12 +174,27 @@ async def _site_serve(request):
                              request.app["php_sites"])
 
 
+async def _cf_selftest(app):
+    """Prove the Cloudflare Pages pipeline once, at boot, from the log."""
+    import cf
+    await asyncio.sleep(8)
+    try:
+        res = await cf.selftest()
+        print("[cf] selftest url=%s files=%s http=%s deleted=%s"
+              % (res["url"], res["files"], res["status"], res["deleted"]),
+              flush=True)
+    except Exception as e:
+        print("[cf] selftest FAILED: %r" % e, flush=True)
+
+
 async def _restore_sites(app):
     """Sites live in /tmp; pull them back from the Telegram backup after a boot."""
     await asyncio.sleep(15)
     db = app.bot_data["db"]
     for uid_s, u in list(db.state["users"].items()):
         for site in u.get("sites", []):
+            if site.get("cf_project"):
+                continue          # Cloudflare holds the files, nothing to restore
             if os.path.isdir(sites.user_site_dir(uid_s, site["id"])):
                 continue
             fid = site.get("zip_file_id")
@@ -588,6 +603,8 @@ async def post_init(app: Application):
         asyncio.create_task(_user_net_diag(app))
     asyncio.create_task(_ytdlp_update())
     asyncio.create_task(_restore_sites(app))
+    if config.CF_SELFTEST:
+        asyncio.create_task(_cf_selftest(app))
     db.set_bot(app.bot)
     await db.load()
     own = db.state.get("owner")
