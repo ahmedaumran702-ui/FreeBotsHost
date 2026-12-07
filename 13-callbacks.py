@@ -513,6 +513,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     # --- sites ---
     if data.startswith("site:") and u:
+        import cf
         import sites
         parts_s = data.split(":")
         act = parts_s[1] if len(parts_s) > 1 else ""
@@ -549,6 +550,13 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 reply_markup=kb)
             return
         if act == "delc" and len(parts_s) == 3:
+            target = next((x for x in u.get("sites", [])
+                           if x.get("id") == parts_s[2]), None)
+            if target and target.get("cf_project"):
+                try:
+                    await cf.delete_project(target["cf_project"])
+                except Exception as e:
+                    print("[sites] cf delete failed: %r" % e, flush=True)
             removed = sites.remove_site(u, uid, parts_s[2])
             if removed:
                 db.mark()
