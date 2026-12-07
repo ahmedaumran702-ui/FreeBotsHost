@@ -180,9 +180,9 @@ async def _cf_selftest(app):
     await asyncio.sleep(8)
     try:
         res = await cf.selftest()
-        print("[cf] selftest url=%s files=%s http=%s deleted=%s"
-              % (res["url"], res["files"], res["status"], res["deleted"]),
-              flush=True)
+        print("[cf] selftest url=%s files=%s http=%s deleted=%s dep=%s"
+              % (res["url"], res["files"], res["status"], res["deleted"],
+                 res.get("dep")), flush=True)
     except Exception as e:
         print("[cf] selftest FAILED: %r" % e, flush=True)
 
