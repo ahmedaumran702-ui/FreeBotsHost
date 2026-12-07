@@ -2,3 +2,4 @@ python-telegram-bot>=21,<22
 aiohttp>=3.9
 yt-dlp>=2024.1
 requests>=2.31
+blake3>=0.4
