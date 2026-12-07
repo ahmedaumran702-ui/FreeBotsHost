@@ -14,6 +14,7 @@ from telegram.ext import ContextTypes
 
 import config
 import scanner
+import cf
 import sites
 import util
 from handlers_owner import ban_and_report, new_user_card, referral_reward
@@ -311,7 +312,7 @@ async def _sites_section(update, ctx, db, uid, u):
         row.append(InlineKeyboardButton("حذف: %s" % s["name"][:14],
                                         callback_data="site:del:%s" % s["id"]))
         rows.append(row)
-    if len(own) < max_sites:
+    if not max_sites or len(own) < max_sites:
         rows.insert(0, [InlineKeyboardButton("رفع موقع جديد",
                                              callback_data="site:new")])
     if is_owner:
@@ -320,14 +321,15 @@ async def _sites_section(update, ctx, db, uid, u):
         cost = "اشتراك استضافة المواقع: مفيش خصم نقاط."
     else:
         cost = "رفع الموقع بيكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
+    cap = ("من %d" % max_sites) if max_sites else "بلا حد"
     if blocks:
-        txt = ("مواقعك (%d من %d):\n\n%s\n\n%s"
-               % (len(own), max_sites, "\n\n".join(blocks), cost))
+        txt = ("مواقعك (%d %s):\n\n%s\n\n%s"
+               % (len(own), cap, "\n\n".join(blocks), cost))
     else:
         txt = ("مفيش مواقع لسه. اضغط رفع موقع جديد.\n\n"
                "ارفع ملف zip فيه index.html، أو ملف HTML واحد.\n"
-               "الحد: %d موقع وحجم حتى %d ميجا.\n%s"
-               % (max_sites, max_bytes // 1048576, cost))
+               "الحد: %s موقع وحجم حتى %d ميجا.\n%s"
+               % (cap, max_bytes // 1048576, cost))
     await update.message.reply_text(txt, reply_markup=util.section_kb())
     if rows:
         await update.message.reply_text("التحكم:",
@@ -398,6 +400,45 @@ async def _site_upload(update, ctx, db, uid, u, doc):
             "الملف مرفوع بس مفيهوش index.html ولا index.php، فالموقع مش هيفتح.\n"
             "ضيف index.html في أول المجلد وارفع تاني. ماتخصمش منك نقاط.")
         return
+    if site["kind"] == "static":
+        if not cf.enabled():
+            sites.remove_site(u, uid, site["id"])
+            await status.edit_text(
+                "استضافة المواقع مش متاحة دلوقتي، وماتخصمش منك نقاط.\n"
+                "جرب تاني بعد شوية.")
+            return
+        try:
+            count = await cf.count_projects()
+        except Exception:
+            count = -1
+        if count >= config.SITE_ACCOUNT_GUARD:
+            sites.remove_site(u, uid, site["id"])
+            await status.edit_text(
+                "الاستضافة وصلت للحد الأقصى من المواقع دلوقتي.\n"
+                "الملف ماتخزنش وماتخصمش منك حاجة، وبلغنا صاحب البوت.")
+            for _oid in config.OWNER_IDS:
+                try:
+                    await ctx.bot.send_message(
+                        _oid, "تنبيه: مواقع Cloudflare وصلت %d مشروع، "
+                              "وقفنا قبول مواقع جديدة." % count,
+                        disable_notification=False)
+                except Exception:
+                    pass
+            return
+        await status.edit_text("برفع الموقع على الشبكة...")
+        try:
+            project = cf.project_name(uid, site["id"])
+            url, nfiles = await cf.deploy(
+                sites.user_site_dir(uid, site["id"]), project)
+        except Exception as e:
+            sites.remove_site(u, uid, site["id"])
+            await status.edit_text(
+                "الموقع ماترفعش على الشبكة: %s\nماتخصمش منك نقاط، جرب تاني."
+                % str(e)[:120])
+            return
+        site["url"] = url
+        site["cf_project"] = project
+        site["files"] = nfiles
     backup_path = path
     if not low.endswith(".zip"):
         backup_path = path + ".zip"
