@@ -6,8 +6,10 @@ nothing and the link stays up while the free Render instance is asleep.
 
 PHP sites never come here: they keep running on the bot's own server.
 """
+import base64
 import hashlib
 import json
+import mimetypes
 import os
 
 import aiohttp
@@ -65,33 +67,63 @@ def _collect(root):
     return files
 
 
+async def _jwt_post(session, path, payload, token):
+    """POST with an upload JWT; falls back to the API token."""
+    for auth in ({"Authorization": "Bearer %s" % token}, _headers()):
+        async with session.post(API + path, headers=auth, json=payload) as r:
+            try:
+                data = await r.json(content_type=None)
+            except Exception:
+                raise CFError("HTTP %s" % r.status)
+        if data.get("success"):
+            return data.get("result")
+    errs = data.get("errors") or [{}]
+    raise CFError((errs[0].get("message") or "upload failed")[:160])
+
+
 async def deploy(root, project):
-    """Upload a directory as the production deployment. Returns (url, file count)."""
+    """Upload a directory to the Pages asset store and deploy it.
+
+    Cloudflare no longer accepts files inside the deployment request: each file
+    goes to the asset store keyed by its hash, then the deployment carries a
+    manifest of path -> hash.
+    """
     if not enabled():
         raise CFError("Cloudflare is not configured")
     files = _collect(root)
     if not files:
         raise CFError("empty site")
+    entries = []
     manifest = {}
-    parts = []
-    for rel, content in files.items():
-        h = hashlib.sha256(content).hexdigest()
+    for rel, content in sorted(files.items()):
+        b64 = base64.b64encode(content).decode("ascii")
+        h = hashlib.sha256((b64 + rel).encode("utf-8")).hexdigest()
         manifest[rel] = h
-        parts.append((h, rel, content))
-    form = aiohttp.FormData()
-    form.add_field("manifest", json.dumps(manifest), content_type="application/json")
-    for h, rel, content in parts:
-        form.add_field(h, content, filename=os.path.basename(rel) or "index.html",
-                       content_type="application/octet-stream")
+        ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+        entries.append({"key": h, "value": b64, "base64": True,
+                        "metadata": {"contentType": ctype}})
+    acc = _account()
     timeout = aiohttp.ClientTimeout(total=180)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         try:
-            await _call(session, "GET",
-                        "/accounts/%s/pages/projects/%s" % (_account(), project))
+            await _call(session, "GET", "/accounts/%s/pages/projects/%s" % (acc, project))
         except CFError:
-            await _call(session, "POST", "/accounts/%s/pages/projects" % _account(),
+            await _call(session, "POST", "/accounts/%s/pages/projects" % acc,
                        {"name": project, "production_branch": "main"})
-        url = API + "/accounts/%s/pages/projects/%s/deployments" % (_account(), project)
+        tok = await _call(session, "GET",
+                          "/accounts/%s/pages/projects/%s/upload-token" % (acc, project))
+        jwt = tok.get("jwt") if isinstance(tok, dict) else tok
+        if not jwt:
+            raise CFError("no upload token")
+        for i in range(0, len(entries), 40):
+            await _jwt_post(session, "/pages/assets/upload", entries[i:i + 40], jwt)
+        await _jwt_post(session, "/pages/assets/upsert-hashes",
+                        {"hashes": list(manifest.values())}, jwt)
+        form = aiohttp.FormData()
+        form.add_field("manifest", json.dumps(manifest),
+                       content_type="application/json")
+        form.add_field("branch", "main")
+        url = API + "/accounts/%s/pages/projects/%s/deployments" % (acc, project)
         async with session.post(url, headers=_headers(), data=form) as r:
             try:
                 data = await r.json(content_type=None)
