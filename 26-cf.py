@@ -147,17 +147,21 @@ async def selftest():
         fh.write(page)
     url, count = await deploy(root, name)
     status = "unreachable"
+    ok = False
     timeout = aiohttp.ClientTimeout(total=30)
-    for _ in range(6):
+    for _ in range(24):
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url + "/") as r:
                     status = str(r.status)
                     body = await r.text()
             if r.status == 200 and "UltraHost Cloudflare selftest" in body:
+                ok = True
                 break
         except Exception as e:
             status = "err %s" % str(e)[:60]
         await __import__("asyncio").sleep(5)
-    deleted = await delete_project(name)
-    return {"url": url, "files": count, "status": status, "deleted": deleted}
+    # Keep the project when the page did not answer, so the link can be looked at.
+    deleted = await delete_project(name) if ok else False
+    return {"url": url, "files": count, "status": status,
+            "deleted": deleted, "ok": ok}
