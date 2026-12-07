@@ -26,8 +26,17 @@ OWNER_MAX_FILES = 2000
 OWNER_MAX_SITES = 200
 OWNER_MAX_BYTES = 20 * 1024 * 1024      # Telegram's own download ceiling
 
-SITE_FREE_MAX = 1
-SITE_PRO_MAX = 5
+# Website hosting. Static sites go to Cloudflare Pages; PHP sites stay on this
+# server. All the numbers below live here so the limits can be changed without
+# touching any handler.
+CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+CF_SELFTEST = os.environ.get("CF_SELFTEST", "") == "1"
+SITE_PROJECT_PREFIX = "uh-"
+
+SITE_FREE_MAX = 3                      # static sites per free user
+SITE_PRO_MAX = 0                       # 0 = no per-user cap for Pro
+SITE_ACCOUNT_GUARD = 90                # stop new sites at this many Pages projects
 SITE_FREE_BYTES = 3 * 1024 * 1024
 SITE_PRO_BYTES = 20 * 1024 * 1024
 
