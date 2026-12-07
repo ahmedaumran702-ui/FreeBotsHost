@@ -100,7 +100,9 @@ async def deploy(root, project):
     manifest = {}
     for rel, content in sorted(files.items()):
         b64 = base64.b64encode(content).decode("ascii")
-        h = hashlib.sha256((b64 + rel).encode("utf-8")).hexdigest()
+        # Cloudflare keys assets by the content hash it computes itself: the
+        # first 32 hex chars of sha256 over the raw bytes.
+        h = hashlib.sha256(content).hexdigest()[:32]
         manifest[rel] = h
         ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
         entries.append({"key": h, "value": b64, "base64": True,
