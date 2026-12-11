@@ -791,13 +791,24 @@ def main():
     db = DB()
     # Telegram API calls from this host blip: default 5s timeouts turned short
     # network hiccups into "unexpected error" replies. Give them room.
+    import httpx
     from telegram.request import HTTPXRequest
+    # This host's egress NAT drops sockets that stay idle ~60s, so a pooled
+    # connection can be dead by the time we reuse it (that is what shows up as
+    # ConnectError/ReadError inside a handler). Retire idle sockets early and
+    # retry a failed connect instead of failing the user's command.
+    _limits = httpx.Limits(max_connections=16, max_keepalive_connections=4,
+                           keepalive_expiry=10.0)
+    _api_kw = {"limits": _limits,
+               "transport": httpx.AsyncHTTPTransport(retries=2)}
     api_req = HTTPXRequest(connection_pool_size=8, connect_timeout=20.0,
                            read_timeout=30.0, write_timeout=30.0,
-                           pool_timeout=10.0)
+                           pool_timeout=10.0, httpx_kwargs=dict(_api_kw))
     upd_req = HTTPXRequest(connection_pool_size=2, connect_timeout=20.0,
                            read_timeout=40.0, write_timeout=30.0,
-                           pool_timeout=10.0)
+                           pool_timeout=10.0,
+                           httpx_kwargs={"limits": _limits,
+                                         "transport": httpx.AsyncHTTPTransport(retries=2)})
     app = (Application.builder().token(config.BOT_TOKEN)
            .request(api_req).get_updates_request(upd_req).build())
 
