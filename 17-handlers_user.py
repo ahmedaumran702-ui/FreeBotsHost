@@ -49,6 +49,18 @@ async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(ABOUT_TEXT)
 
 
+async def _reply_retry(update, text, **kw):
+    """Send a reply, retrying short network failures instead of failing the command."""
+    last = None
+    for i in range(3):
+        try:
+            return await update.message.reply_text(text, **kw)
+        except Exception as e:
+            last = e
+            await asyncio.sleep(1.5 * (i + 1))
+    raise last
+
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user is None:
         return
@@ -67,9 +79,15 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             ref_by = None  # no self-invites
     u, is_new = db.ensure_user(uid, update.effective_user.full_name,
                                update.effective_user.username, ref_by)
-    me = await ctx.bot.get_me()
-    db.state["bot_username"] = me.username
-    db.mark()
+    # get_me() is a network call; doing it on every /start meant one flaky
+    # Telegram round trip could kill the whole command. Cache it instead.
+    if not db.state.get("bot_username"):
+        try:
+            me = await ctx.bot.get_me()
+            db.state["bot_username"] = me.username
+            db.mark()
+        except Exception as e:
+            print("[start] get_me skipped: %r" % e, flush=True)
     if is_new and db.state["settings"].get("join_notify"):
         try:
             await new_user_card(ctx.bot, db, uid, u, ref_by)
@@ -98,8 +116,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         welcome = DB_DEFAULT_WELCOME.format(
             name=update.effective_user.first_name or "", id=uid,
             plan=plan, points=u.get("points", 0))
-    await update.message.reply_text(
-        welcome + "\n\n" + util.menu_hint(db.is_admin(uid)),
+    await _reply_retry(
+        update, welcome + "\n\n" + util.menu_hint(db.is_admin(uid)),
         reply_markup=util.main_menu(db.is_admin(uid)))
     if db.is_owner(uid):
         await update.message.reply_text(
