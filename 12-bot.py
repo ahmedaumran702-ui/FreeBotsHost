@@ -789,7 +789,17 @@ def main():
     if os.environ.get("DIAG") == "1":
         threading.Thread(target=_net_diag, daemon=True).start()
     db = DB()
-    app = Application.builder().token(config.BOT_TOKEN).build()
+    # Telegram API calls from this host blip: default 5s timeouts turned short
+    # network hiccups into "unexpected error" replies. Give them room.
+    from telegram.request import HTTPXRequest
+    api_req = HTTPXRequest(connection_pool_size=8, connect_timeout=20.0,
+                           read_timeout=30.0, write_timeout=30.0,
+                           pool_timeout=10.0)
+    upd_req = HTTPXRequest(connection_pool_size=2, connect_timeout=20.0,
+                           read_timeout=40.0, write_timeout=30.0,
+                           pool_timeout=10.0)
+    app = (Application.builder().token(config.BOT_TOKEN)
+           .request(api_req).get_updates_request(upd_req).build())
 
     async def notify(uid, text):
         try:
