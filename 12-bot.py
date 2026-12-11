@@ -784,6 +784,41 @@ async def post_shutdown(app: Application):
     await app.bot_data["db"].save(force=True)
 
 
+class _LogApp(Application):
+    """Log one line per handled update: what kind, a hashed chat id, elapsed ms.
+
+    No message text, no names, no tokens - just enough to prove an update
+    arrived and how it ended.
+    """
+
+    async def process_update(self, update):
+        import hashlib
+        t0 = time.time()
+        uid = update.effective_user.id if update.effective_user else 0
+        chat = (hashlib.sha256(str(uid).encode()).hexdigest()[:8]
+                if uid else "-")
+        kind, name = "other", "-"
+        try:
+            if update.callback_query is not None:
+                kind, name = "callback", (update.callback_query.data or "")[:16]
+            elif update.message is not None:
+                txt = update.message.text or ""
+                if txt.startswith("/"):
+                    kind, name = "command", txt.split()[0][1:][:20]
+                elif update.message.document is not None:
+                    kind, name = "document", "-"
+                else:
+                    kind, name = "message", "-"
+        except Exception:
+            pass
+        try:
+            return await super().process_update(update)
+        finally:
+            print("[upd] %s %s chat=%s ms=%d" % (kind, name, chat,
+                                                 (time.time() - t0) * 1000),
+                  flush=True)
+
+
 def main():
     import threading
     if os.environ.get("DIAG") == "1":
@@ -810,6 +845,7 @@ def main():
                            httpx_kwargs={"limits": _limits,
                                          "transport": httpx.AsyncHTTPTransport(retries=2)})
     app = (Application.builder().token(config.BOT_TOKEN)
+           .application_class(_LogApp)
            .request(api_req).get_updates_request(upd_req).build())
 
     async def notify(uid, text):
