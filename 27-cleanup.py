@@ -13,7 +13,7 @@ import time
 import config
 import util
 
-PHASE = "delete"               # "list" = report only, "delete" = stop and remove
+PHASE = ""                     # "" = off. "list" = report, "delete" = remove
 TOKEN = "e80bf175ee6dae85b7c7"            # random path, unguessable
 KEEP_MATCH = "insight_news"    # the only bot that stays
 # Held back on purpose: the account shares the owner's display name but is not
