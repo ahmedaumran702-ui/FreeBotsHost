@@ -10,7 +10,8 @@ import time
 
 DAY = 86400
 MONTH = 30 * DAY
-NAME_PREFIX = "الترا هوست"
+NAME_PREFIX = "UltraHost"
+NAME_VERSION = 2          # bump when the format changes, so the name is re-sent
 
 
 def monthly_users(db):
@@ -25,12 +26,12 @@ def monthly_users(db):
 
 
 def name_text(n):
-    return "%s | %s مستخدم شهري" % (NAME_PREFIX, format(n, ","))
+    return "%s | %s Monthly Users" % (NAME_PREFIX, format(n, ","))
 
 
 def description_text(n):
-    return ("%s — استضافة بوتات ومواقع تليجرام.\n"
-            "%s مستخدم شهري." % (NAME_PREFIX, format(n, ",")))
+    return ("%s - bot and website hosting on Telegram.\n"
+            "%s monthly users." % (NAME_PREFIX, format(n, ",")))
 
 
 def touch(db, uid):
@@ -60,6 +61,7 @@ async def apply(bot, db, n):
         await bot.set_my_name(name)
         st["bot_name"] = name
         st["name_count"] = n
+        st["name_version"] = NAME_VERSION
         db.mark()
         print("[name] set to %r for %d monthly users" % (name, n), flush=True)
     except Exception as e:
@@ -84,7 +86,8 @@ async def loop(app):
                 st = db.state.setdefault("settings", {})
                 n = monthly_users(db)
                 last = int(st.get("name_try") or 0)
-                changed = n != st.get("name_count")
+                changed = (n != st.get("name_count")
+                           or st.get("name_version") != NAME_VERSION)
                 if changed or (time.time() - last) >= DAY:
                     ok, _ = await apply(app.bot, db, n)
                     if not ok:
