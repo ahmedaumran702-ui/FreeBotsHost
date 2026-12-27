@@ -73,7 +73,8 @@ def _extract(zip_path, dest, max_bytes=None):
     return names
 
 
-def install_site(state, u, uid, zip_path, display_name, size, max_bytes=None):
+def install_site(state, u, uid, zip_path, display_name, size, max_bytes=None,
+                 slug=None):
     """Unpack an uploaded site zip into its own folder. Returns the site dict."""
     state["sites_counter"] = int(state.get("sites_counter", 0)) + 1
     sid = str(state["sites_counter"])
@@ -87,6 +88,7 @@ def install_site(state, u, uid, zip_path, display_name, size, max_bytes=None):
         "id": sid,
         "name": (display_name or "موقع")[:40],
         "secret": secrets.token_hex(12),
+        "slug": slug or "",
         "kind": kind,
         "size": int(size or 0),
         "created": int(time.time()),
@@ -96,7 +98,7 @@ def install_site(state, u, uid, zip_path, display_name, size, max_bytes=None):
     return site
 
 
-def install_html(state, u, uid, html_path, display_name, size):
+def install_html(state, u, uid, html_path, display_name, size, slug=None):
     """A single .html upload becomes a one-page site."""
     state["sites_counter"] = int(state.get("sites_counter", 0)) + 1
     sid = str(state["sites_counter"])
@@ -107,6 +109,7 @@ def install_html(state, u, uid, html_path, display_name, size):
         "id": sid,
         "name": (display_name or "موقع")[:40],
         "secret": secrets.token_hex(12),
+        "slug": slug or "",
         "kind": "static",
         "size": int(size or 0),
         "created": int(time.time()),
@@ -148,11 +151,29 @@ def find_site(state, uid, secret):
     return None
 
 
+def find_site_by_slug(state, slug):
+    """Every site with this slug, across all users (slugs are unique)."""
+    slug = (slug or "").strip().lower()
+    if not slug:
+        return None, None
+    for uid_s, u in state.get("users", {}).items():
+        for s in u.get("sites", []):
+            if (s.get("slug") or "").lower() == slug:
+                return uid_s, s
+    return None, None
+
+
 def public_url(uid, site):
     """Cloudflare sites carry their own public link; PHP sites stay on this host."""
     if site.get("url"):
         return site["url"]
-    base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    base = (os.environ.get("RENDER_EXTERNAL_URL", "")
+            or os.environ.get("PUBLIC_URL", "")
+            or (("https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"])
+                if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else "")
+            or config.SITE_BASE_URL).rstrip("/")
+    if site.get("slug"):
+        return "%s/w/%s/" % (base, site["slug"])
     return "%s/s/%s/%s/" % (base, uid, site["secret"])
 
 
@@ -211,11 +232,15 @@ class PhpSites:
 
 
 async def serve(request, state, php_sites):
-    """Serve one request for a user site."""
-    uid = request.match_info["uid"]
-    secret = request.match_info["secret"]
-    tail = request.match_info.get("tail") or ""
-    site = find_site(state, uid, secret)
+    """Serve one request for a user site, by slug (/w/<slug>/) or by the old
+    uid/secret link so links handed out before slugs keep working."""
+    mi = request.match_info
+    tail = mi.get("tail") or ""
+    if mi.get("slug"):
+        uid, site = find_site_by_slug(state, mi["slug"])
+    else:
+        uid = mi["uid"]
+        site = find_site(state, uid, mi["secret"])
     if not site:
         return web.Response(status=404, text="not found")
     dest = user_site_dir(uid, site["id"])
