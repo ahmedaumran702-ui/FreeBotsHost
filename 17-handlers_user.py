@@ -49,6 +49,80 @@ async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(ABOUT_TEXT)
 
 
+async def _send_review(ctx, db, u, uid, kind, idx, path, fname, extra=""):
+    """Send an upload to the owner with accept/reject buttons. True if it went."""
+    owner = config.BACKUP_CHAT_ID or db.state.get("owner")
+    if not owner:
+        print("[review] no owner to review %s" % fname, flush=True)
+        return False
+    uname = (u.get("username") or "").strip()
+    cap = ("مراجعة %s جديد.\n"
+           "الاسم: %s\nاليوزر: %s\nالرقم: %s\nالملف: %s\n%s\n\n"
+           "قبول = يشتغل، رفض = يترفض ويتبلغ المستخدم."
+           % ("بوت" if kind == "f" else "موقع",
+              u.get("name") or "بدون اسم",
+              ("@" + uname) if uname else "مفيش", uid, fname, extra))
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("قبول", callback_data="rv:ok:%s:%s:%s" % (uid, kind, idx)),
+        InlineKeyboardButton("رفض", callback_data="rv:no:%s:%s:%s" % (uid, kind, idx))]])
+    try:
+        with open(path, "rb") as fh:
+            await ctx.bot.send_document(owner, fh, filename=(fname or "upload")[:64],
+                                        caption=cap[:1000], reply_markup=kb)
+        return True
+    except Exception as e:
+        print("[review] attach failed: %r" % e, flush=True)
+    try:
+        await ctx.bot.send_message(owner, cap + "\n(تعذر إرفاق الملف)",
+                                   reply_markup=kb)
+        return True
+    except Exception as e:
+        print("[review] send failed: %r" % e, flush=True)
+        return False
+
+
+def _slug_ok(db, slug):
+    """Check a site name. Returns (ok, message)."""
+    if not (config.SITE_SLUG_MIN <= len(slug) <= config.SITE_SLUG_MAX):
+        return False, "الاسم لازم يكون من %d لـ %d حرف." % (
+            config.SITE_SLUG_MIN, config.SITE_SLUG_MAX)
+    if not re.match(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", slug):
+        return False, ("الاسم بحروف إنجليزي صغيرة وأرقام وشرطة بس، "
+                       "ومايبدأش ولا ينتهي بشرطة.")
+    if "--" in slug:
+        return False, "مفيش شرطتين ورا بعض."
+    if slug in config.SITE_SLUG_RESERVED:
+        return False, "الاسم ده محجوز عندنا، اختار غيره."
+    if sites.find_site_by_slug(db.state, slug)[1]:
+        return False, "الاسم ده مستخدم بالفعل، اختار غيره."
+    return True, ""
+
+
+async def _slug_input(update, ctx, db, uid, u, text):
+    """The site name the user picked, then ask for the files."""
+    slug = (text or "").strip().lower()
+    ok, why = _slug_ok(db, slug)
+    if not ok:
+        ctx.user_data["user_await"] = ("siteslug", 0)
+        await update.message.reply_text(why + "\n\nابعت اسم تاني.")
+        return
+    if cf.enabled():
+        try:
+            if await cf.project_taken(slug):
+                ctx.user_data["user_await"] = ("siteslug", 0)
+                await update.message.reply_text(
+                    "الاسم ده محجوز على الشبكة. ابعت اسم تاني.")
+                return
+        except Exception as e:
+            print("[slug] check failed: %r" % e, flush=True)
+    ctx.user_data["site_slug"] = slug
+    ctx.user_data["user_await"] = ("site", 0)
+    await update.message.reply_text(
+        "تمام. رابط موقعك هيكون: %s.pages.dev\n"
+        "دلوقتي ابعت الموقع نفسه (zip أو ملف HTML) كـ Document." % slug,
+        reply_markup=util.section_kb())
+
+
 async def _reply_retry(update, text, **kw):
     """Send a reply, retrying short network failures instead of failing the command."""
     last = None
@@ -262,7 +336,8 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     meta = {"name": fname, "file_id": doc.file_id, "lang": lang,
             "size": doc.file_size or 0, "added": int(time.time()),
-            "running": False, "token": None}
+            "running": False, "token": None, "review": "approved",
+            "paid_points": 0}
     note = ""
     if fname in names:
         old = u["files"][names.index(fname)]
@@ -284,7 +359,19 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     else:
         u["points"] = u.get("points", 0) - UPLOAD_COST
         cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
+    if config.REVIEW_UPLOADS and not db.is_owner(uid):
+        meta["review"] = "pending"
+        meta["paid_points"] = 0 if db.pro_active(u) else UPLOAD_COST
     db.mark()
+    if meta.get("review") == "pending":
+        idx_now = u["files"].index(meta)
+        await _send_review(ctx, db, u, uid, "f", idx_now, path, fname,
+                           "الفحص الآلي سليم.")
+        await msg.edit_text(
+            "ملفك في المراجعة.\nالملف: %s%s\n"
+            "هنبلغك أول ما يتراجع، وبعدها تقدر تشغّله بكلمة files."
+            % (fname, cost_note))
+        return
     await msg.edit_text("الملف سليم واترفع: %s%s%s\nمش هيشتغل لوحده - شغّله بكلمة files."
                         % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
@@ -356,6 +443,7 @@ async def _sites_section(update, ctx, db, uid, u):
 
 async def _site_upload(update, ctx, db, uid, u, doc):
     import zipfile
+    slug = (ctx.user_data.pop("site_slug", None) or "").strip().lower() or None
     fname = os.path.basename(doc.file_name or "")
     low = fname.lower()
     if not (low.endswith(".zip") or low.endswith(".html") or low.endswith(".htm")):
@@ -406,9 +494,10 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     try:
         if low.endswith(".zip"):
             site = sites.install_site(db.state, u, uid, path, name,
-                                      doc.file_size, max_bytes)
+                                      doc.file_size, max_bytes, slug=slug)
         else:
-            site = sites.install_html(db.state, u, uid, path, name, doc.file_size)
+            site = sites.install_html(db.state, u, uid, path, name,
+                                      doc.file_size, slug=slug)
     except Exception as e:
         await status.edit_text("الملف مش صالح كموقع: %s" % str(e)[:120])
         return
@@ -417,6 +506,31 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         await status.edit_text(
             "الملف مرفوع بس مفيهوش index.html ولا index.php، فالموقع مش هيفتح.\n"
             "ضيف index.html في أول المجلد وارفع تاني. ماتخصمش منك نقاط.")
+        return
+    if config.REVIEW_UPLOADS and not is_owner:
+        # The site is stored and backed up, but it does not go live and it does
+        # not run on this server until the owner says yes.
+        site["review"] = "pending"
+        site["paid_points"] = 0 if db.site_active(u) else SITE_COST
+        if not (is_owner or db.site_active(u)):
+            u["points"] = u.get("points", 0) - SITE_COST
+        db.mark()
+        zpath = path
+        if not low.endswith(".zip"):
+            zpath = path + ".zip"
+            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+                z.write(path, "index.html")
+        await _send_review(ctx, db, u, uid, "s", site["id"], zpath,
+                           os.path.basename(zpath),
+                           "النوع: %s\nالاسم المطلوب: %s.pages.dev"
+                           % ("PHP" if site["kind"] == "php" else "HTML",
+                              site.get("slug") or "-"))
+        await status.edit_text(
+            "موقعك في المراجعة.\n"
+            "الرابط بعد الموافقة: %s\n"
+            "هنبلغك أول ما يتراجع." % (
+                (site.get("slug") + ".pages.dev") if site.get("slug")
+                else "رابط مؤقت"))
         return
     if site["kind"] == "static":
         if not cf.enabled():
@@ -445,7 +559,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
             return
         await status.edit_text("برفع الموقع على الشبكة...")
         try:
-            project = cf.project_name(uid, site["id"])
+            project = cf.project_name(uid, site["id"], site.get("slug"))
             url, nfiles = await cf.deploy(
                 sites.user_site_dir(uid, site["id"]), project)
         except Exception as e:
@@ -700,10 +814,16 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _channel_input(update, ctx, db, uid, text)
         return
     if ua and ua[0] == "site":
-        ctx.user_data["user_await"] = ("site", 0)
+        ctx.user_data["user_await"] = ("siteslug", 0)
         await update.message.reply_text(
-            "عشان ترفع الموقع ابعت الملف نفسه (zip أو HTML) كـ Document.",
+            "اكتب اسم الموقع الأول: حروف إنجليزي صغيرة وأرقام وشرطة، "
+            "من %d لـ %d حرف.\n"
+            "الرابط هيبقى <الاسم>.pages.dev، مثال: ahmed-news"
+            % (config.SITE_SLUG_MIN, config.SITE_SLUG_MAX),
             reply_markup=util.section_kb())
+        return
+    if ua and ua[0] == "siteslug":
+        await _slug_input(update, ctx, db, uid, u, text)
         return
 
     if word == util.BTN_BACK and db.is_admin(uid):
