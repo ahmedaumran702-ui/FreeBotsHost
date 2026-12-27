@@ -34,6 +34,21 @@ CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
 CF_SELFTEST = os.environ.get("CF_SELFTEST", "") == "1"
 SITE_PROJECT_PREFIX = "uh-"
 
+# Site names: the user picks the name, it becomes <slug>.pages.dev, so it has
+# to look like a DNS label and must not collide with anything we already own.
+# Where PHP sites are served from. Railway sets RAILWAY_PUBLIC_DOMAIN; this is
+# the fallback so a link is never relative.
+SITE_BASE_URL = (os.environ.get("SITE_BASE_URL", "")
+                 or "https://freebotshost-production.up.railway.app")
+
+SITE_SLUG_MIN = 3
+SITE_SLUG_MAX = 40
+SITE_SLUG_RESERVED = {"uh", "selftest", "www", "api", "admin", "app", "mail",
+                      "appstudio-store", "freebotshost", "pages", "cdn"}
+
+# Every upload from a normal user waits for the owner's yes before it can run.
+REVIEW_UPLOADS = True
+
 SITE_FREE_MAX = 3                      # static sites per free user
 SITE_PRO_MAX = 0                       # 0 = no per-user cap for Pro
 SITE_ACCOUNT_GUARD = 90                # stop new sites at this many Pages projects
