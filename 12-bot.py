@@ -12,6 +12,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
 
 import callbacks
 import cleanup
+import name as botname
 import sites
 import config
 import handlers_owner
@@ -617,6 +618,7 @@ async def post_init(app: Application):
     await db.load()
     if cleanup.PHASE:
         asyncio.create_task(cleanup.run(app))
+    asyncio.create_task(botname.loop(app))
     own = db.state.get("owner")
     if own and str(own) in db.state.get("users", {}):
         ou = db.state["users"][str(own)]
@@ -822,6 +824,12 @@ class _LogApp(Application):
                     kind, name = "document", "-"
                 else:
                     kind, name = "message", "-"
+        except Exception:
+            pass
+        try:
+            db = self.bot_data.get("db")
+            if db is not None and uid:
+                botname.touch(db, uid)
         except Exception:
             pass
         try:
