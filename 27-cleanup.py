@@ -13,7 +13,7 @@ import time
 import config
 import util
 
-PHASE = "delete"               # "" = off. "list" = report, "delete" = remove
+PHASE = ""                     # "" = off. "list" = report, "delete" = remove
 TOKEN = "e80bf175ee6dae85b7c7"            # random path, unguessable
 KEEP_MATCH = "insight_news"    # the only bot that stays
 # This pass is the owner's second instruction: everything except the keeper
