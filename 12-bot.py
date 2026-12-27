@@ -11,6 +11,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
 import callbacks
+import cleanup
 import sites
 import config
 import handlers_owner
@@ -219,6 +220,17 @@ async def _restore_sites(app):
 
 async def _health(request):
     return web.Response(text="ok")
+
+
+async def _build(request):
+    return web.Response(text="cleanup-" + cleanup.PHASE)
+
+
+async def _cleanup_report(request):
+    if request.match_info.get("token") != cleanup.TOKEN:
+        return web.Response(status=404, text="not found")
+    return web.Response(text=json.dumps(cleanup.LAST, ensure_ascii=False),
+                        content_type="application/json")
 
 
 
@@ -607,6 +619,8 @@ async def post_init(app: Application):
         asyncio.create_task(_cf_selftest(app))
     db.set_bot(app.bot)
     await db.load()
+    if cleanup.PHASE:
+        asyncio.create_task(cleanup.run(app))
     own = db.state.get("owner")
     if own and str(own) in db.state.get("users", {}):
         ou = db.state["users"][str(own)]
@@ -634,6 +648,8 @@ async def post_init(app: Application):
     webapp = web.Application()
     webapp.router.add_get("/", _health)
     webapp.router.add_get("/health", _health)
+    webapp.router.add_get("/build", _build)
+    webapp.router.add_get("/report/" + cleanup.TOKEN, _cleanup_report)
     webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
     webapp.router.add_route("*", "/s/{uid}/{secret}", _site_serve)
     webapp.router.add_route("*", "/s/{uid}/{secret}/{tail:.*}", _site_serve)
