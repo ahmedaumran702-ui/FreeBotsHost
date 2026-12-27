@@ -11,7 +11,9 @@ import time
 DAY = 86400
 MONTH = 30 * DAY
 NAME_PREFIX = "UltraHost"
-NAME_VERSION = 2          # bump when the format changes, so the name is re-sent
+NAME_VERSION = 3          # bump when the format changes, so the name is re-sent
+ENABLED = False           # the owner turned the automatic update off
+FORCE_NAME = "UltraHost موثّقة"   # applied once at boot, then never again
 
 
 def monthly_users(db):
@@ -76,9 +78,34 @@ async def apply(bot, db, n):
     return True, name
 
 
+async def set_name(bot, db, text):
+    """Set one exact name once and remember that this format was applied."""
+    st = db.state.setdefault("settings", {})
+    st["name_try"] = int(time.time())
+    st["name_version"] = NAME_VERSION
+    try:
+        await bot.set_my_name(text[:64])
+        st["bot_name"] = text[:64]
+        db.mark()
+        print("[name] set to %r" % text[:64], flush=True)
+        return True
+    except Exception as e:
+        db.mark()
+        print("[name] setMyName failed: %r" % e, flush=True)
+        return False
+
+
 async def loop(app):
     """Refresh once a day, retry a failure once, never spam the same number."""
     await asyncio.sleep(25)
+    db0 = app.bot_data.get("db")
+    if db0 is not None and FORCE_NAME:
+        st0 = db0.state.setdefault("settings", {})
+        if st0.get("name_version") != NAME_VERSION:
+            await set_name(app.bot, db0, FORCE_NAME)
+    if not ENABLED:
+        print("[name] automatic update is off", flush=True)
+        return
     while True:
         try:
             db = app.bot_data.get("db")
