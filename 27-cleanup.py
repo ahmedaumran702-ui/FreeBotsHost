@@ -13,9 +13,12 @@ import time
 import config
 import util
 
-PHASE = "list"                 # "list" = report only, "delete" = stop and remove
+PHASE = "delete"               # "list" = report only, "delete" = stop and remove
 TOKEN = "e80bf175ee6dae85b7c7"            # random path, unguessable
 KEEP_MATCH = "insight_news"    # the only bot that stays
+# Held back on purpose: the account shares the owner's display name but is not
+# the owner account. The parent is checking whether it is his second account.
+EXCLUDE_UIDS = {"8988809386"}
 
 LAST = {"phase": PHASE, "started": None, "listed": [], "deleted": [],
         "kept": [], "errors": [], "done": False}
@@ -72,8 +75,9 @@ async def run(app):
         admin_user = _is_admin_user(db, uid_s)
         for f in files:
             row = _row(u, uid_s, f)
-            if admin_user or _is_keeper(f):
-                row["why"] = "admin" if admin_user else "keeper"
+            if admin_user or _is_keeper(f) or str(uid_s) in EXCLUDE_UIDS:
+                row["why"] = ("admin" if admin_user else
+                              "held" if str(uid_s) in EXCLUDE_UIDS else "keeper")
                 kept.append(row)
             else:
                 listed.append(row)
