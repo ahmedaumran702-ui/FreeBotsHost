@@ -307,13 +307,26 @@ def files_kb(u, runner, uid):
     rows = []
     for i, f in enumerate(u.get("files", [])):
         state = "شغال" if runner.is_running(uid, f["name"]) else "متوقف"
+        rv = f.get("review") or "approved"
+        if rv == "pending":
+            state = "قيد المراجعة"
+        elif rv == "rejected":
+            state = "مرفوض"
         label = "%s [%s]" % (f["name"], state)
         rows.append([InlineKeyboardButton(label, callback_data="f:open:%d" % i)])
     return InlineKeyboardMarkup(rows) if rows else None
 
 
-def file_kb(idx, running, manual_users=False):
+def file_kb(idx, running, manual_users=False, review="approved"):
     rows = []
+    if review != "approved":
+        rows.append([InlineKeyboardButton(
+            "قيد المراجعة" if review == "pending" else "مرفوض",
+            callback_data="f:back")])
+        rows.append([InlineKeyboardButton("حذف الملف",
+                                          callback_data="f:del:%d" % idx)])
+        rows.append([InlineKeyboardButton("رجوع", callback_data="f:back")])
+        return InlineKeyboardMarkup(rows)
     if running:
         rows.append([InlineKeyboardButton("إيقاف", callback_data="f:stop:%d" % idx),
                      InlineKeyboardButton("إعادة تشغيل", callback_data="f:restart:%d" % idx)])
