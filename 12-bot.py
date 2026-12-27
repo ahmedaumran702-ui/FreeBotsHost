@@ -226,11 +226,7 @@ async def _build(request):
     return web.Response(text="cleanup-" + cleanup.PHASE)
 
 
-async def _cleanup_report(request):
-    if request.match_info.get("token") != cleanup.TOKEN:
-        return web.Response(status=404, text="not found")
-    return web.Response(text=json.dumps(cleanup.LAST, ensure_ascii=False),
-                        content_type="application/json")
+
 
 
 
@@ -649,10 +645,11 @@ async def post_init(app: Application):
     webapp.router.add_get("/", _health)
     webapp.router.add_get("/health", _health)
     webapp.router.add_get("/build", _build)
-    webapp.router.add_get("/report/{token}", _cleanup_report)
     webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
     webapp.router.add_route("*", "/s/{uid}/{secret}", _site_serve)
     webapp.router.add_route("*", "/s/{uid}/{secret}/{tail:.*}", _site_serve)
+    webapp.router.add_route("*", "/w/{slug}", _site_serve)
+    webapp.router.add_route("*", "/w/{slug}/{tail:.*}", _site_serve)
     webapp["php_sites"] = sites.PhpSites()
     webapp["db"] = app.bot_data["db"]
     webapp["runner"] = app.bot_data["runner"]
