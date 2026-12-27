@@ -30,8 +30,25 @@ def enabled():
     return bool(config.CLOUDFLARE_API_TOKEN and config.CLOUDFLARE_ACCOUNT_ID)
 
 
-def project_name(uid, sid):
+def project_name(uid, sid, slug=None):
+    """The Pages project name: the user's chosen name when there is one."""
+    if slug:
+        return slug
     return "%s%s-%s" % (config.SITE_PROJECT_PREFIX, uid, sid)
+
+
+async def project_taken(name):
+    """True when a Pages project with this name already exists in the account."""
+    if not enabled():
+        return False
+    timeout = aiohttp.ClientTimeout(total=40)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        try:
+            await _call(session, "GET", "/accounts/%s/pages/projects/%s"
+                        % (_account(), name))
+            return True
+        except CFError:
+            return False
 
 
 def site_url(project):
