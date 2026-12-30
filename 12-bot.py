@@ -886,10 +886,36 @@ async def _login_gate(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
+def _harden():
+    """Keep the host's own code and the users' tree away from user bots.
+
+    User bots run as their own uid, so a root-owned /app with no world bits
+    stops them reading the host source, and 711 on the users tree lets them
+    reach only their own 700 directory.
+    """
+    try:
+        os.chmod("/app", 0o750)
+    except OSError as e:
+        print("[harden] /app chmod failed: %r" % e, flush=True)
+    try:
+        for fn in os.listdir("/app"):
+            if fn.endswith(".py"):
+                os.chmod(os.path.join("/app", fn), 0o640)
+    except OSError as e:
+        print("[harden] source chmod failed: %r" % e, flush=True)
+    try:
+        os.makedirs(config.USERS_DIR, exist_ok=True)
+        os.chmod(config.USERS_DIR, 0o711)
+        os.chmod(config.DATA_DIR, 0o711)
+    except OSError as e:
+        print("[harden] data dir chmod failed: %r" % e, flush=True)
+
+
 def main():
     import threading
     if os.environ.get("DIAG") == "1":
         threading.Thread(target=_net_diag, daemon=True).start()
+    _harden()
     db = DB()
     # Telegram API calls from this host blip: default 5s timeouts turned short
     # network hiccups into "unexpected error" replies. Give them room.
