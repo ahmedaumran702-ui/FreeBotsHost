@@ -404,11 +404,27 @@ async def download_file(bot, uid, file_id, fname, dest=None):
 async def ensure_files(bot, uid, u):
     """Re-download any files missing from local disk (after a restart)."""
     d = user_dir(uid)
+    import zipfile
     for meta in u.get("files", []):
         path = os.path.join(d, meta["name"])
         if not os.path.exists(path):
             try:
-                await download_file(bot, uid, meta["file_id"], meta["name"])
+                member = meta.get("zip_member")
+                if member:
+                    tmp = os.path.join(d, ".restore-%s.zip" % os.getpid())
+                    await download_file(bot, uid, meta["file_id"], ".restore.zip",
+                                        dest=tmp)
+                    with zipfile.ZipFile(tmp) as z:
+                        data = z.read(member)
+                    with open(path, "wb") as w:
+                        w.write(data)
+                    os.chmod(path, 0o644)
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                else:
+                    await download_file(bot, uid, meta["file_id"], meta["name"])
             except Exception as e:
                 print("[files] restore failed %s/%s: %r" % (uid, meta["name"], e), flush=True)
 
