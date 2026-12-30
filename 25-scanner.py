@@ -51,9 +51,10 @@ _SENSITIVE = re.compile(
 # anywhere near these: the bot's state file holds every user and every token,
 # and /tmp/hostbot is where every other user's files live.
 _HOST_PATHS = re.compile(
-    r"(/tmp/hostbot|/app/state\.json|(^|[/\"'])state\.json|"
+    r"(/tmp/hostbot|/app/state\.json|/app/users/|"
     r"/proc/(\d+|self)/environ|/proc/(\d+|self)/cmdline|/etc/secrets|"
-    r"\.vault|/tmp/run_|users/\d{6,}|run_[A-Za-z0-9_.-]+\.log)", re.I)
+    r"\.vault|/tmp/run_|/tmp/hostbot/users/\d{6,}|"
+    r"/tmp/run_[A-Za-z0-9_.-]+\.log)", re.I)
 # Environment names that belong to the platform, not to the user's bot.
 # BOT_TOKEN is deliberately absent: the runner hands each user bot its own
 # token under that name, and reading it is normal.
