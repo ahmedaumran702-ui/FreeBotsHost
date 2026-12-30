@@ -199,10 +199,24 @@ class DB:
         return u, is_new
 
     def is_owner(self, uid):
-        return uid == self.state.get("owner") or uid in config.OWNER_IDS
+        owner = self.state.get("owner")
+        try:
+            if owner is not None and int(uid) == int(owner):
+                return True
+        except (TypeError, ValueError):
+            pass
+        return int(uid) in config.OWNER_IDS
 
     def is_admin(self, uid):
-        return self.is_owner(uid) or uid in self.state.get("admins", [])
+        if self.is_owner(uid):
+            return True
+        for a in self.state.get("admins", []) or []:
+            try:
+                if int(uid) == int(a):
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
 
     def pro_active(self, u):
         """Bot subscription (Python/PHP hosting)."""
