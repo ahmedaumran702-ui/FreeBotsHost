@@ -23,7 +23,7 @@ def _alloc_num(uid):
     return 20000 + (int(uid) % 40000)
 
 
-def _limits_for(uid):
+def _limits_for(uid, mem_mb=256):
     """Build the setuid/limits hook for one specific user.
 
     Built per spawn so two starts running at the same time can never hand a
@@ -34,7 +34,8 @@ def _limits_for(uid):
     def _apply():
         os.setgid(n)
         os.setuid(n)
-        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
+        cap = int(mem_mb) * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
         resource.setrlimit(resource.RLIMIT_CPU, (3600,) * 2)
         resource.setrlimit(resource.RLIMIT_NPROC, (64,) * 2)
         resource.setrlimit(resource.RLIMIT_NOFILE, (128,) * 2)
@@ -77,6 +78,7 @@ class Proc:
 class Runner:
     def __init__(self, notify):
         self.auto_restart = True
+        self.mem_for = None
         self.procs = {}             # "uid|file" -> Proc
         self.notify = notify        # async func(uid, text)
         self.on_exit = None         # async func(uid, fname, code, still_running)
@@ -138,6 +140,12 @@ class Runner:
 
     async def _spawn(self, uid, fname, path, lang, token, udir, wh_port=None, extra_env=None):
         import shlex
+        mem_mb = 256
+        try:
+            if self.mem_for:
+                mem_mb = int(self.mem_for(uid)) or 256
+        except Exception:
+            mem_mb = 256
         n = _alloc_num(uid)
         for root, _dirs, files in os.walk(udir):
             os.chown(root, n, n)
@@ -190,7 +198,7 @@ class Runner:
                 env[k] = str(v)[:2000]
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=log, stderr=asyncio.subprocess.STDOUT,
-            cwd=udir, env=env, preexec_fn=_limits_for(uid))
+            cwd=udir, env=env, preexec_fn=_limits_for(uid, mem_mb))
         return proc
 
     async def start(self, uid, fname, path, lang, token=None, env_vars=None):
