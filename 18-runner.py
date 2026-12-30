@@ -169,9 +169,11 @@ class Runner:
                 "kill $c 2>/dev/null ) & w=$!; wait $c; rc=$?; "
                 "kill $w 2>/dev/null; exit $rc" % (inner, flag))
         cmd = ["sh", "-c", shim]
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp",
-               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
-               "PYTHONPATH": "/app"}
+        # No PYTHONPATH=/app: a user bot must not be able to import or read the
+        # host's own source, and it never needs it.
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin",
+               "HOME": udir, "TMPDIR": udir,
+               "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
         if token:
             env["BOT_TOKEN"] = token
         env["HOSTBOT_COUNT_FILE"] = os.path.join(
