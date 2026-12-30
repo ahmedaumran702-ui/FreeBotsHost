@@ -275,11 +275,11 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             pass
         if verdict == "ban":
             await msg.edit_text(
-                "الملف حُظِّر: يحتوي على كود خطير، وماتخزنش وماشتغلش.\n"
-                "الحساب اتوقف.")
+                "الملف مرفوض: يحتوي على كود ضار (%s)، ولم يُحفظ ولم يُشغَّل.\n"
+                "الحساب اتوقف." % reason)
         else:
             await msg.edit_text(
-                "الملف لم يُرفع: يحتوي على استدعاء خطير (%s).\n"
+                "الملف لم يُرفع: يحتوي على استدعاء غير مسموح (%s).\n"
                 "أزله من الكود وارفع مرة أخرى، وحسابك يعمل بشكل طبيعي." % reason)
         return
     ok, out = await _syntax_check(path, lang)
@@ -460,11 +460,11 @@ async def _site_upload(update, ctx, db, uid, u, doc):
             pass
         if verdict == "ban":
             await status.edit_text(
-                "الموقع حُظِّر: يحتوي على كود خطير، وماتخزنش وماشتغلش.\n"
-                "الحساب اتوقف.")
+                "الموقع مرفوض: يحتوي على كود ضار (%s)، ولم يُحفظ ولم يُشغَّل.\n"
+                "الحساب اتوقف." % reason)
         else:
             await status.edit_text(
-                "الموقع لم يُرفع: يحتوي على استدعاء خطير (%s).\n"
+                "الموقع لم يُرفع: يحتوي على استدعاء غير مسموح (%s).\n"
                 "عدّله وارفع مرة أخرى، وحسابك يعمل بشكل طبيعي." % reason)
         return
     name = fname.rsplit(".", 1)[0]
@@ -854,8 +854,13 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             reply_markup=util.main_menu(db.is_admin(uid)))
         return
     if ctx.user_data.get("ai_mode") and text and not text.startswith("/"):
-        await _ai_chat(update, ctx, db, uid, u, text)
-        return
+        # A menu button always does its own job; only free text goes to the AI.
+        if (word in util.MENU_WORDS
+                or word in (util.BTN_AI, util.BTN_CANCEL, util.BTN_PANEL)):
+            ctx.user_data["ai_mode"] = False
+        else:
+            await _ai_chat(update, ctx, db, uid, u, text)
+            return
     if word == util.BTN_BACK and db.is_admin(uid):
         return  # the owner's panel handler answers this one
     if word in (util.BTN_MENU, util.BTN_BACK):
