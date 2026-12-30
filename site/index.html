@@ -102,15 +102,17 @@
     </div>
 
     <section class="auth" id="authBox">
-      <h2>Log in with Telegram</h2>
-      <p id="authStep1">Press the button, open the login bot, then type the 6-digit code it sends you.</p>
+      <h2>Got your code? Enter it here</h2>
+      <p>Open <a href="https://t.me/UltraHostLoginBot" target="_blank" rel="noopener">@UltraHostLoginBot</a>
+         and press Start. It sends you a 6-digit code that works for 10 minutes, once.</p>
       <div class="row">
-        <button class="btn primary" id="startLogin">Get my code</button>
-      </div>
-      <div class="row hidden" id="codeRow" style="margin-top:14px">
-        <a class="btn" id="botLink" target="_blank" rel="noopener">Open @UltraHostLoginBot</a>
-        <input type="text" id="codeInput" inputmode="numeric" maxlength="6" placeholder="000000">
+        <input type="text" id="codeInput" inputmode="numeric" maxlength="6"
+               placeholder="000000" autocomplete="one-time-code">
         <button class="btn primary" id="verifyBtn">Confirm</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="startLogin">Request a new code</button>
+        <a class="btn" id="botLink" href="https://t.me/UltraHostLoginBot" target="_blank" rel="noopener">Open the login bot</a>
       </div>
       <div class="note" id="note"></div>
     </section>
@@ -121,56 +123,52 @@
 
 <script>
 (function(){
-  var state = {nonce: null};
   var note = document.getElementById('note');
+  var input = document.getElementById('codeInput');
   function say(msg, kind){ note.textContent = msg; note.className = 'note' + (kind ? ' ' + kind : ''); }
 
   function start(){
-    say('Preparing your code…');
-    fetch('/auth/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+    say('Preparing a new code…');
+    fetch('/auth/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}',
+                          credentials:'same-origin'})
       .then(function(r){ return r.json(); })
       .then(function(d){
         if(!d || !d.link){ say('Could not start the login. Try again.', 'err'); return; }
-        state.nonce = d.nonce;
-        var a = document.getElementById('botLink');
-        a.href = d.link;
-        document.getElementById('codeRow').classList.remove('hidden');
-        say('Open the login bot and press Start. It will send you a 6-digit code.');
+        document.getElementById('botLink').href = d.link;
+        say('Open the login bot and press Start. Then type the 6-digit code above.');
         window.open(d.link, '_blank');
       })
       .catch(function(){ say('Network error. Try again.', 'err'); });
   }
 
   function verify(){
-    var code = (document.getElementById('codeInput').value || '').trim();
-    if(!/^[0-9]{6}$/.test(code)){ say('The code is 6 digits.', 'err'); return; }
-    if(!state.nonce){ say('Press "Get my code" first.', 'err'); return; }
+    var code = (input.value || '').trim();
+    if(!code){ say('Type the 6-digit code from the bot.', 'err'); return; }
     say('Checking…');
     fetch('/auth/verify', {method:'POST', headers:{'Content-Type':'application/json'},
-                           body: JSON.stringify({nonce: state.nonce, code: code})})
+                           credentials:'same-origin', body: JSON.stringify({code: code})})
       .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
       .then(function(res){
         if(res.ok && res.d && res.d.ok){
-          say('You are logged in. Open the bot to start.', 'ok');
+          say('You are logged in. Opening the bot…', 'ok');
           setTimeout(function(){ window.location.href = 'https://t.me/FreeBotsHostBot'; }, 1200);
         } else {
-          say((res.d && res.d.error) || 'The code is wrong or expired.', 'err');
+          say((res.d && res.d.error) || 'The code is wrong or expired. Request a new one.', 'err');
         }
       })
       .catch(function(){ say('Network error. Try again.', 'err'); });
   }
 
-  ['loginTop','loginMain','startLogin'].forEach(function(id){
+  document.getElementById('verifyBtn').addEventListener('click', verify);
+  document.getElementById('startLogin').addEventListener('click', start);
+  ['loginTop','loginMain'].forEach(function(id){
     var el = document.getElementById(id);
     if(el) el.addEventListener('click', function(){
       document.getElementById('authBox').scrollIntoView({behavior:'smooth'});
       start();
     });
   });
-  document.getElementById('verifyBtn').addEventListener('click', verify);
-  document.getElementById('codeInput').addEventListener('keydown', function(e){
-    if(e.key === 'Enter') verify();
-  });
+  input.addEventListener('keydown', function(e){ if(e.key === 'Enter') verify(); });
 })();
 </script>
 </body>
