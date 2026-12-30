@@ -72,7 +72,8 @@ AI_MAX_FILE = 100 * 1024               # biggest file we send to the model
 LOGIN_BOT_TOKEN = os.environ.get("LOGIN_BOT_TOKEN", "")
 LOGIN_BOT_USERNAME = os.environ.get("LOGIN_BOT_USERNAME", "UltraHostLoginBot")
 SITE_URL = os.environ.get("SITE_URL",
-                          "https://freebotshost-production.up.railway.app")
+                          "https://ultrahost-1jt.pages.dev")
+SITE_PUBLIC_URL = os.environ.get("SITE_PUBLIC_URL", SITE_URL)
 LOGIN_REQUIRED = os.environ.get("LOGIN_REQUIRED", "0") == "1"
 
 LANGS = {"py": "python", "php": "php"}
