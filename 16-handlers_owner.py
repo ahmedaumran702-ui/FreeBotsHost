@@ -42,7 +42,7 @@ async def ban_and_report(bot, db, runner, uid, u, path, fname, reason, ban=True)
         await bot.send_message(
             owner,
             "اتحظر حساب: %s\nالرقم: %s\nالملف: %s\nالسبب: %s\n"
-            "الملف ماتخزنش وماتشغّلش." % (
+            "الملف لم يُخزَّن وماتشغّلش." % (
                 u.get("name") or "بدون اسم", uid, fname or "ملف", reason))
     except Exception as e:
         print("[scan] alert failed: %r" % e, flush=True)
@@ -58,7 +58,7 @@ async def new_user_card(bot, db, uid, u, ref_by=None):
         r = db.user(ref_by)
         ref_txt = "\nجه عن طريق: %s" % (r.get("username") or ref_by)
     uname = (u.get("username") or "").strip()
-    user_line = ("@" + uname) if uname else "مفيش"
+    user_line = ("@" + uname) if uname else "لا يوجد"
     total = len(db.state.get("users", {}))
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("فعّل Pro", callback_data="u:pro:%d" % uid),
@@ -69,7 +69,7 @@ async def new_user_card(bot, db, uid, u, ref_by=None):
         await bot.send_message(
             owner,
             "مستخدم جديد!\nالاسم: %s\nاليوزر: %s\nالرقم: <code>%d</code>\n"
-            "عدد المستخدمين دلوقتي: <b>%d</b>%s"
+            "عدد المستخدمين الآن: <b>%d</b>%s"
             % (_html.escape(str(u.get("name") or "بدون اسم"), quote=False),
                _html.escape(user_line, quote=False),
                uid, total, ref_txt),
@@ -85,8 +85,8 @@ async def referral_reward(bot, db, ref_by):
     ru["points"] = ru.get("points", 0) + INVITE_REWARD
     db.mark()
     try:
-        await bot.send_message(ref_by, "حد دخل برابط الدعوة بتاعك! اتضافت %d نقطة. "
-                                       "رصيدك دلوقتي: %d"
+        await bot.send_message(ref_by, "حد دخل برابط الدعوة الخاص بك! اتضافت %d نقطة. "
+                                       "رصيدك الآن: %d"
                                % (INVITE_REWARD, ru["points"]))
     except Exception:
         pass
@@ -108,11 +108,11 @@ def panel_kb(db):
         [InlineKeyboardButton("المشرفون", callback_data="o:admins"),
          InlineKeyboardButton("المحظورون", callback_data="o:blocked")],
         [InlineKeyboardButton("بحث عن مستخدم", callback_data="o:search"),
-         InlineKeyboardButton("إعادة تشغيل تلقائي: %s" % ("شغالة" if s.get("auto_restart", True) else "متوقفة"),
+         InlineKeyboardButton("إعادة تشغيل تلقائي: %s" % ("تعمل" if s.get("auto_restart", True) else "متوقفة"),
                               callback_data="o:autorestart")],
-        [InlineKeyboardButton("إشعارات الانضمام: %s" % ("شغالة" if s["join_notify"] else "متوقفة"),
+        [InlineKeyboardButton("إشعارات الانضمام: %s" % ("تعمل" if s["join_notify"] else "متوقفة"),
                               callback_data="o:notify"),
-         InlineKeyboardButton("صيانة: %s" % ("شغالة" if s["maintenance"] else "متوقفة"),
+         InlineKeyboardButton("صيانة: %s" % ("تعمل" if s["maintenance"] else "متوقفة"),
                               callback_data="o:maint")],
         [InlineKeyboardButton("تعديل نص الصيانة", callback_data="o:mainttext")],
     ])
@@ -168,13 +168,13 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if awaiting == "broadcast":
         ctx.user_data["bc_text"] = text
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("ابعت", callback_data="own:bc:send")],
-            [InlineKeyboardButton("ابعت وثبّت في كل شات",
+            [InlineKeyboardButton("أرسل", callback_data="own:bc:send")],
+            [InlineKeyboardButton("أرسل وثبّت في كل محادثة",
                                   callback_data="own:bc:sendpin")],
             [InlineKeyboardButton("إلغاء", callback_data="own:bc:cancel")]])
         await update.message.reply_text(
-            "الرسالة:\n%s\n\nهتتبعت لـ %d مستخدم. تحب تبعت بس ولا تبعت وتثبّتها "
-            "في شات كل واحد؟" % (text, len(db.state["users"])), reply_markup=kb)
+            "الرسالة:\n%s\n\nستُرسَل لـ %d مستخدم. تحب تبعت فقط ولا تبعت وتثبّتها "
+            "في محادثة كل واحد؟" % (text, len(db.state["users"])), reply_markup=kb)
     elif awaiting == "welcome" and is_owner:
         db.state["settings"]["welcome"] = text
         db.mark()
@@ -198,29 +198,29 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("نتائج البحث:",
                                             reply_markup=InlineKeyboardMarkup(rows))
         else:
-            await update.message.reply_text("مفيش مستخدم مطابق لـ: %s" % text)
+            await update.message.reply_text("لا يوجد مستخدم مطابق لـ: %s" % text)
     elif awaiting == "rename" and is_owner:
         try:
             await ctx.bot.set_my_name(text)
-            await update.message.reply_text("اسم البوت بقى: %s" % text)
+            await update.message.reply_text("اسم البوت أصبح: %s" % text)
         except Exception as e:
             await update.message.reply_text("تليجرام رفض الاسم: %s" % e)
     elif awaiting == "add_channel" and is_owner:
         if "t.me/+" in text or "joinchat" in text:
             await update.message.reply_text(
-                "لينكات الدعوة الخاصة مش بتنفع. ابعت اللينك العام بتاع القناة"
+                "روابط الدعوة الخاصة لا تعمل. أرسل الرابط العام للقناة"
                 "(https://t.me/username) أو يوزرها.")
             return
         uname = _channel_from_link(text)
         if not uname:
             await update.message.reply_text(
-                "مش فاهم اللينك ده. ابعت لينك القناة زي https://t.me/mychannel")
+                "لم أفهم هذا الرابط. أرسل رابط القناة مثل https://t.me/mychannel")
             return
         try:
             chat = await ctx.bot.get_chat(uname)
         except Exception:
             await update.message.reply_text(
-                "مش قادر أوصل للقناة دي. اتأكد إن اللينك صح والقناة عامة.")
+                "لا أستطيع الوصول إلى هذه القناة. تأكد من صحة الرابط وأن القناة عامة.")
             return
         try:
             me = await ctx.bot.get_me()
@@ -230,7 +230,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             ok_admin = False
         if not ok_admin:
             await update.message.reply_text(
-                "البوت لازم يكون أدمن في «%s» الأول. ضيفه أدمن وبعدين ابعت اللينك تاني."
+                "البوت لازم يكون أدمن في «%s» الأول. أضفه أدمن ثم أرسل الرابط مرة أخرى."
                 % (chat.title or uname))
             return
         entry = {"id": chat.id, "title": chat.title or uname,
@@ -238,7 +238,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         s = db.state["settings"]
         if any((e.get("id") if isinstance(e, dict) else e) == entry["id"]
                for e in s["forced_channels"]):
-            await update.message.reply_text("القناة دي متسجلة أصلاً: %s" % entry["title"])
+            await update.message.reply_text("هذه القناة متسجلة أصلاً: %s" % entry["title"])
             return
         s["forced_channels"].append(entry)
         db.mark()
@@ -249,7 +249,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             db.mark()
             await update.message.reply_text("قيمة الهدية: %s" % text)
         except ValueError:
-            await update.message.reply_text("ابعت رقم.")
+            await update.message.reply_text("أرسل رقم.")
     elif awaiting == "add_admin" and is_owner:
         t_uid, t_u = (int(text), db.user(int(text))) if text.isdigit() \
             else db.find_by_username(text)
@@ -257,14 +257,14 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             if t_uid not in db.state["admins"]:
                 db.state["admins"].append(t_uid)
                 db.mark()
-            await update.message.reply_text("%s بقى مشرف." % (t_u["name"] if t_u else t_uid))
+            await update.message.reply_text("%s أصبح مشرف." % (t_u["name"] if t_u else t_uid))
         else:
-            await update.message.reply_text("مش لاقي اليوزر ده. لازم يكون فتح البوت الأول.")
+            await update.message.reply_text("لا أجد هذا المستخدم. يجب أن يكون قد فتح البوت الأول.")
     elif awaiting == "pro_user_site" and is_owner:
         t_uid, t_u = (int(text), db.user(int(text))) if text.isdigit() \
             else db.find_by_username(text)
         if not t_uid:
-            await update.message.reply_text("مش لاقي اليوزر ده. لازم يكون فتح البوت الأول.")
+            await update.message.reply_text("لا أجد هذا المستخدم. يجب أن يكون قد فتح البوت الأول.")
             return
         from callbacks import DAYS as _DAYS
         btns = [InlineKeyboardButton(lbl, callback_data="u:sprodur:%d:%d" % (t_uid, d))
@@ -277,7 +277,7 @@ async def owner_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         t_uid, t_u = (int(text), db.user(int(text))) if text.isdigit() \
             else db.find_by_username(text)
         if not t_uid:
-            await update.message.reply_text("مش لاقي اليوزر ده. لازم يكون فتح البوت الأول.")
+            await update.message.reply_text("لا أجد هذا المستخدم. يجب أن يكون قد فتح البوت الأول.")
             return
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton("بايثون", callback_data="u:prolang:%d:python" % t_uid),
