@@ -242,6 +242,16 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
             await q.message.reply_text(piece)
         return
 
+    if size > config.AI_FIX_MAX and total > 2:
+        await q.message.reply_text(
+            "الفحص شغال لأي ملف حتى %s، أما الإصلاح فمتاح حتى %s.\n"
+            "الملف ده حجمه %s. تقدر تفحصه زي ما هو، أو تقسمه لأجزاء "
+            "أصغر وتصلح كل جزء."
+            % (util.fmt_size(config.AI_MAX_FILE),
+               util.fmt_size(config.AI_FIX_MAX), util.fmt_size(size)))
+        ai.consume(db, uid, u)
+        db.mark()
+        return
     if total <= 2:
         prompt = ("صلّح الأخطاء في كود هذا البوت، وأعد الملف كاملًا جاهزًا "
                   "للتشغيل داخل ```...``` دون أي شرح.\n\n```\n" + code + "\n```")
@@ -270,7 +280,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
                                                                    part))
             try:
                 out = await ai.ask([{"role": "user", "content": prompt}],
-                                   agent="fix", max_tokens=2600, db=db)
+                                   agent="fix", max_tokens=2400, db=db)
                 piece = ai.code_block(out)
                 if piece.strip():
                     out_parts.append(piece if piece.endswith("\n")
