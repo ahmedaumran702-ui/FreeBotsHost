@@ -735,6 +735,36 @@ def _ai_split(text, size=3800):
     return out or [""]
 
 
+async def _send_bot_zip(update, u, code):
+    """Package code the AI wrote into a zip the user can keep and upload."""
+    import io as _io
+    import zipfile
+    name = "bot.py"
+    if "<?php" in code[:400].lower():
+        name = "bot.php"
+    readme = ("حزمة بوت جاهزة من UltraHost\n\n"
+              "1) الملف %s هو البوت نفسه.\n"
+              "2) ارفعه على البوت بكلمة upload، وسيُفحص أمنيًا قبل الحفظ.\n"
+              "3) بعد الحفظ شغّله بنفسك من «ملفاتي»." % name)
+    reqs = ("python-telegram-bot>=21,<22\n" if name.endswith(".py") else "")
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(name, code)
+        z.writestr("README.txt", readme)
+        if reqs:
+            z.writestr("requirements.txt", reqs)
+    buf.seek(0)
+    fname = "ultrahost-bot.zip"
+    try:
+        await update.message.reply_document(
+            document=buf, filename=fname,
+            caption="هذه حزمة البوت كاملة في ملف ZIP. ارفعها كما هي.")
+    except Exception as e:
+        print("[ai] zip send failed: %r" % e, flush=True)
+        await update.message.reply_text(
+            "كتبت البوت لكن إرسال ملف ZIP فشل. أعد الطلب مرة أخرى.")
+
+
 async def _ai_chat(update, ctx, db, uid, u, text):
     if not ai.enabled():
         await update.message.reply_text(
@@ -747,10 +777,11 @@ async def _ai_chat(update, ctx, db, uid, u, text):
             "ارجع غدًا، أو ابدأ محادثة جديدة لما تحب." % limit)
         return
     hist = ai.history(u)
+    agent = ai.pick_agent(text)
     hist.append({"role": "user", "content": (text or "")[:4000]})
     note = await update.message.reply_text("بفكر...")
     try:
-        out = await ai.ask(hist[-20:], agent=ai.pick_agent(text), db=db)
+        out = await ai.ask(hist[-20:], agent=agent, db=db)
     except Exception as e:
         print("[ai] chat failed: %r" % e, flush=True)
         try:
@@ -769,6 +800,10 @@ async def _ai_chat(update, ctx, db, uid, u, text):
         pass
     for part in _ai_split(out):
         await update.message.reply_text(part)
+    if agent == "bot":
+        code = ai.code_block(out)
+        if code and len(code) > 80:
+            await _send_bot_zip(update, u, code)
     await update.message.reply_text(
         "متبقٍ لك %d رسالة اليوم." % max(0, limit - used - 1),
         reply_markup=util.ai_kb())
