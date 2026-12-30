@@ -218,6 +218,16 @@ class DB:
                 continue
         return False
 
+    def mem_limit(self, uid):
+        """Memory a bot of this user may use, in MB, from the plan."""
+        try:
+            u = self.user(uid)
+            if self.is_owner(uid) or (u and self.pro_active(u)):
+                return config.MEM_PRO_MB
+        except Exception:
+            pass
+        return config.MEM_FREE_MB
+
     def pro_active(self, u):
         """Bot subscription (Python/PHP hosting)."""
         return u.get("plan") == "pro" and u.get("pro_until", 0) > time.time()
