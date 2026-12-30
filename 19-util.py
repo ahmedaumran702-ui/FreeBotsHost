@@ -92,7 +92,7 @@ def menu_hint(admin=False):
     words = list(MENU_WORDS)
     if admin:
         words.append(BTN_PANEL)
-    return "ابعت كلمة من دول:\n" + "  ".join(words)
+    return "أرسل كلمة من هذه:\n" + "  ".join(words)
 
 
 _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
@@ -112,14 +112,14 @@ def useful_text(bots, admin=False):
     """The useful-bots screen body. Arabic; only the command words are English."""
     if not bots:
         if admin:
-            return ("مفيش بوتات مضافة لسه.\n"
-                    "دوس «إضافة بوت» وابعت يوزر البوت اللي عايز تضيفه.")
-        return "مفيش بوتات مضافة دلوقتي. تعالى تاني بعدين."
+            return ("لا توجد بوتات مضافة بعد.\n"
+                    "اضغط «إضافة بوت» وأرسل معرف البوت التي تريد تضيفه.")
+        return "لا يوجد بوتات مضافة الآن. عُد لاحقًا."
     if admin:
         return ("بوتات مفيدة\nالعدد: %d\n"
-                "دوس «حذف» عشان تشيل بوت، أو «إضافة بوت» عشان تزود واحد."
+                "اضغط «حذف» لكي تشيل بوت، أو «إضافة بوت» لكي تزود واحد."
                 % len(bots))
-    return "بوتات مفيدة\nدوس على أي بوت يفتحه."
+    return "بوتات مفيدة\nاضغط على أي بوت يفتحه."
 
 
 def useful_kb(bots, admin=False):
@@ -169,14 +169,14 @@ def channels_text(chs, admin=False):
     """The useful-channels screen body. Arabic; only command words are English."""
     if not chs:
         if admin:
-            return ("مفيش قنوات مضافة لسه.\n"
-                    "دوس «إضافة قناة» وابعت لينك القناة.")
-        return "مفيش قنوات مضافة دلوقتي. تعالى تاني بعدين."
+            return ("لا توجد قنوات مضافة بعد.\n"
+                    "اضغط «إضافة قناة» وأرسل رابط القناة.")
+        return "لا يوجد قنوات مضافة الآن. عُد لاحقًا."
     if admin:
         return ("قنوات مفيدة\nالعدد: %d\n"
-                "دوس «حذف» عشان تشيل قناة، أو «إضافة قناة» عشان تزود واحدة."
+                "اضغط «حذف» لكي تشيل قناة، أو «إضافة قناة» لكي تزود واحدة."
                 % len(chs))
-    return "قنوات مفيدة\nدوس على أي قناة تفتحها."
+    return "قنوات مفيدة\nاضغط على أي قناة تفتحها."
 
 
 def channels_kb(chs, admin=False):
@@ -285,7 +285,7 @@ def users_secondary(uid, fname, meta=None):
     """The quieter second line: total users and messages, or ""."""
     meta = meta or {}
     if meta.get("users_manual") is not None:
-        return "العدد ده انت اللي محدده بنفسك."
+        return "هذا العدد أنت الذي حددته بنفسك."
     c = counts(uid, fname) or {}
     saved = meta.get("counts") or {}
     try:
@@ -300,7 +300,7 @@ def users_secondary(uid, fname, meta=None):
 
 
 def counts_text(uid, fname, meta=None):
-    """«المستخدمين: 1,240 — الشهر ده: 310 — الرسائل: 8,900» or "" when empty."""
+    """«المستخدمين: 1,240 — الشهر هذا: 310 — الرسائل: 8,900» or "" when empty."""
     c = counts(uid, fname) or {}
     saved = (meta or {}).get("counts") or {}
     try:
@@ -311,14 +311,14 @@ def counts_text(uid, fname, meta=None):
         return ""
     if not users and not msgs:
         return ""
-    return "المستخدمين: {:,} — الشهر ده: {:,} — الرسائل: {:,}".format(
+    return "المستخدمين: {:,} — هذا الشهر: {:,} — الرسائل: {:,}".format(
         users, month, msgs)
 
 
 def files_kb(u, runner, uid):
     rows = []
     for i, f in enumerate(u.get("files", [])):
-        state = "شغال" if runner.is_running(uid, f["name"]) else "متوقف"
+        state = "يعمل" if runner.is_running(uid, f["name"]) else "متوقف"
         label = "%s [%s]" % (f["name"], state)
         rows.append([InlineKeyboardButton(label, callback_data="f:open:%d" % i)])
     return InlineKeyboardMarkup(rows) if rows else None
@@ -446,12 +446,12 @@ def join_kb(channels):
 def fmt_site_plan(db, u):
     if db.site_active(u):
         days = max(0, int((u["site_until"] - time.time()) / 86400))
-        return "Pro مواقع (باقي %d يوم)" % days
+        return "Pro مواقع (متبقٍ %d يوم)" % days
     return "مجاني (موقع واحد)"
 
 
 def fmt_plan(db, u):
     if db.pro_active(u):
         days = max(0, int((u["pro_until"] - time.time()) / 86400))
-        return "Pro %s (باقي %d يوم)" % (config.LANG_LABEL.get(u.get("pro_lang"), ""), days)
+        return "Pro %s (متبقٍ %d يوم)" % (config.LANG_LABEL.get(u.get("pro_lang"), ""), days)
     return "الخطة المجانية"
