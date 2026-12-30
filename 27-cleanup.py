@@ -60,7 +60,7 @@ def _describe(rows):
         who = r["user"] + (" " + r["username"] if r["username"] else "")
         lines.append("- {bot} | {who} | {uid}{run}".format(
             bot=r["bot"], who=who, uid=r["uid"],
-            run=" (شغال)" if r["running"] else ""))
+            run=" (يعمل)" if r["running"] else ""))
     return "\n".join(lines)
 
 
@@ -90,10 +90,10 @@ async def run(app):
     owner = _owner(db)
     if owner:
         head = ("تنظيف بوتات المستخدمين ({0})\n\nهيتمسح ({1}):\n{2}\n\n"
-                "هيفضل ({3}):\n{4}").format(
+                "سيبقى ({3}):\n{4}").format(
                     "مسح فعلي" if PHASE == "delete" else "قائمة فقط",
-                    len(listed), _describe(listed) or "مفيش",
-                    len(kept), _describe(kept) or "مفيش")
+                    len(listed), _describe(listed) or "لا يوجد",
+                    len(kept), _describe(kept) or "لا يوجد")
         try:
             await app.bot.send_message(owner, head[:4000])
         except Exception as e:
