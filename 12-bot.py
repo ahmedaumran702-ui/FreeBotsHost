@@ -869,6 +869,8 @@ async def _login_gate(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
     except Exception:
         return
+    print("[gate] blocked uid=%s owner=%r" % (u.id, db.state.get("owner")),
+          flush=True)
     text = ("سجّل الدخول من موقع UltraHost أولًا:\n%s\n\n"
             "اضغط «تسجيل الدخول بتليجرام»، وافتح بوت الدخول، ثم اكتب الكود "
             "في الموقع. بعدها ارجع هنا وسيعمل البوت عادي." % config.SITE_URL)
