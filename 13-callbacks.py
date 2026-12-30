@@ -174,7 +174,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         await q.message.reply_text(
             "خلصت رسايل الذكاء اليوم (%d رسالة). ارجع غدًا." % limit)
         return
-    name = meta["name"]
+    name = os.path.basename(meta["name"])
     path = os.path.join(util.user_dir(uid), name)
     if not os.path.isfile(path):
         try:
