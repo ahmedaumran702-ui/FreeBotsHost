@@ -65,8 +65,11 @@ AI_DAILY_FREE = 30                     # messages per free user per day
 AI_DAILY_PRO = 100                     # per Pro user per day
 AI_DAILY_GLOBAL = 400                  # whole bot per day
 AI_MAX_TOKENS = 1500                   # output cap per reply
-AI_TIMEOUT = 60                        # seconds per provider call
-AI_MAX_FILE = 100 * 1024               # biggest file we send to the model
+AI_TIMEOUT = 90                        # seconds per provider call
+AI_MAX_FILE = 2 * 1024 * 1024         # hard cap for the AI file tools
+AI_CHUNK = 24 * 1024                   # size of one analysed piece
+AI_FIX_CHUNK = 16 * 1024                # smaller piece when rewriting code
+AI_CHUNK_MAX = 60                      # pieces we will analyse in one go
 
 # --- website login ---
 LOGIN_BOT_TOKEN = os.environ.get("LOGIN_BOT_TOKEN", "")
