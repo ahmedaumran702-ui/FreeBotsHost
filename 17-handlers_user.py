@@ -49,38 +49,6 @@ async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(ABOUT_TEXT)
 
 
-async def _send_review(ctx, db, u, uid, kind, idx, path, fname, extra=""):
-    """Send an upload to the owner with accept/reject buttons. True if it went."""
-    owner = config.BACKUP_CHAT_ID or db.state.get("owner")
-    if not owner:
-        print("[review] no owner to review %s" % fname, flush=True)
-        return False
-    uname = (u.get("username") or "").strip()
-    cap = ("مراجعة %s جديد.\n"
-           "الاسم: %s\nاليوزر: %s\nالرقم: %s\nالملف: %s\n%s\n\n"
-           "قبول = يشتغل، رفض = يترفض ويتبلغ المستخدم."
-           % ("بوت" if kind == "f" else "موقع",
-              u.get("name") or "بدون اسم",
-              ("@" + uname) if uname else "مفيش", uid, fname, extra))
-    kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("قبول", callback_data="rv:ok:%s:%s:%s" % (uid, kind, idx)),
-        InlineKeyboardButton("رفض", callback_data="rv:no:%s:%s:%s" % (uid, kind, idx))]])
-    try:
-        with open(path, "rb") as fh:
-            await ctx.bot.send_document(owner, fh, filename=(fname or "upload")[:64],
-                                        caption=cap[:1000], reply_markup=kb)
-        return True
-    except Exception as e:
-        print("[review] attach failed: %r" % e, flush=True)
-    try:
-        await ctx.bot.send_message(owner, cap + "\n(تعذر إرفاق الملف)",
-                                   reply_markup=kb)
-        return True
-    except Exception as e:
-        print("[review] send failed: %r" % e, flush=True)
-        return False
-
-
 def _slug_ok(db, slug):
     """Check a site name. Returns (ok, message)."""
     if not (config.SITE_SLUG_MIN <= len(slug) <= config.SITE_SLUG_MAX):
@@ -291,7 +259,7 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if verdict == "ban":
             await msg.edit_text(
                 "الملف اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
-                "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+                "الحساب اتوقف.")
         else:
             await msg.edit_text(
                 "الملف ماترفعش: فيه استدعاء خطير (%s).\n"
@@ -359,19 +327,9 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     else:
         u["points"] = u.get("points", 0) - UPLOAD_COST
         cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
-    if config.REVIEW_UPLOADS and not db.is_owner(uid):
-        meta["review"] = "pending"
-        meta["paid_points"] = 0 if db.pro_active(u) else UPLOAD_COST
     db.mark()
-    if meta.get("review") == "pending":
-        idx_now = u["files"].index(meta)
-        await _send_review(ctx, db, u, uid, "f", idx_now, path, fname,
-                           "الفحص الآلي سليم.")
-        await msg.edit_text(
-            "ملفك في المراجعة.\nالملف: %s%s\n"
-            "هنبلغك أول ما يتراجع، وبعدها تقدر تشغّله بكلمة files."
-            % (fname, cost_note))
-        return
+    print("[scan] accept uid=%s file=%s lang=%s size=%s"
+          % (uid, fname, lang, doc.file_size or 0), flush=True)
     await msg.edit_text("الملف سليم واترفع: %s%s%s\nمش هيشتغل لوحده - شغّله بكلمة files."
                         % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
@@ -484,7 +442,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         if verdict == "ban":
             await status.edit_text(
                 "الموقع اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
-                "الحساب اتوقف وبلغنا صاحب البوت بالملف.")
+                "الحساب اتوقف.")
         else:
             await status.edit_text(
                 "الموقع ماترفعش: فيه استدعاء خطير (%s).\n"
@@ -506,31 +464,6 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         await status.edit_text(
             "الملف مرفوع بس مفيهوش index.html ولا index.php، فالموقع مش هيفتح.\n"
             "ضيف index.html في أول المجلد وارفع تاني. ماتخصمش منك نقاط.")
-        return
-    if config.REVIEW_UPLOADS and not is_owner:
-        # The site is stored and backed up, but it does not go live and it does
-        # not run on this server until the owner says yes.
-        site["review"] = "pending"
-        site["paid_points"] = 0 if db.site_active(u) else SITE_COST
-        if not (is_owner or db.site_active(u)):
-            u["points"] = u.get("points", 0) - SITE_COST
-        db.mark()
-        zpath = path
-        if not low.endswith(".zip"):
-            zpath = path + ".zip"
-            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-                z.write(path, "index.html")
-        await _send_review(ctx, db, u, uid, "s", site["id"], zpath,
-                           os.path.basename(zpath),
-                           "النوع: %s\nالاسم المطلوب: %s.pages.dev"
-                           % ("PHP" if site["kind"] == "php" else "HTML",
-                              site.get("slug") or "-"))
-        await status.edit_text(
-            "موقعك في المراجعة.\n"
-            "الرابط بعد الموافقة: %s\n"
-            "هنبلغك أول ما يتراجع." % (
-                (site.get("slug") + ".pages.dev") if site.get("slug")
-                else "رابط مؤقت"))
         return
     if site["kind"] == "static":
         if not cf.enabled():
