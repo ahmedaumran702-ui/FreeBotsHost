@@ -401,6 +401,23 @@ async def download_file(bot, uid, file_id, fname, dest=None):
     return path
 
 
+async def fetch_url(url, max_bytes=4 * 1024 * 1024, timeout=30):
+    """Bytes from a public URL, capped. Raises on network or size problems."""
+    import aiohttp
+    headers = {"User-Agent": "UltraHost/1.0"}
+    async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=timeout)) as sess:
+        async with sess.get(url, headers=headers) as r:
+            if r.status != 200:
+                raise OSError("http %s" % r.status)
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):
+                buf += chunk
+                if len(buf) > max_bytes:
+                    raise OSError("too big")
+    return bytes(buf)
+
+
 async def ensure_files(bot, uid, u):
     """Re-download any files missing from local disk (after a restart)."""
     d = user_dir(uid)
@@ -423,10 +440,18 @@ async def ensure_files(bot, uid, u):
                         os.remove(tmp)
                     except OSError:
                         pass
+                elif meta.get("gh_url") and meta.get("name"):
+                    data = await fetch_url(meta["gh_url"], GH_RESTORE_BYTES)
+                    with open(path, "wb") as w:
+                        w.write(data)
+                    os.chmod(path, 0o644)
                 else:
                     await download_file(bot, uid, meta["file_id"], meta["name"])
             except Exception as e:
                 print("[files] restore failed %s/%s: %r" % (uid, meta["name"], e), flush=True)
+
+
+GH_RESTORE_BYTES = 4 * 1024 * 1024
 
 
 def lang_of(fname):
