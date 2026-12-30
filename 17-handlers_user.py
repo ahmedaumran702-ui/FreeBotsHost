@@ -735,6 +735,105 @@ def _ai_split(text, size=3800):
     return out or [""]
 
 
+LONG_ASK = (
+    "اكتب العناصر من رقم %d إلى %d فقط، بلا أي مقدمة أو خاتمة. "
+    "كل عنصر في سطر مستقل بالشكل: النص | المصدر. "
+    "ممنوع تمامًا أن تكتب تعليقًا أو نقاطًا أو عبارة مثل «هنا يتم إكمال» أو "
+    "«...» مكان أي عنصر: إما أن تكتب العنصر كاملًا أو تحذف السطر.")
+
+
+def _big_request(text):
+    """How many items a request asks for, when it asks for a big list."""
+    m = re.search(r"(\d{2,4})", text or "")
+    if not m:
+        return 0
+    n = int(m.group(1))
+    return n if 50 <= n <= 1000 else 0
+
+
+async def _ai_build_items(db, n, topic):
+    """Build a long list in rounds, so one huge reply is not required."""
+    items, chunk, start = [], 50, 1
+    rounds = min(20, (n + chunk - 1) // chunk)
+    for _ in range(rounds):
+        end = min(n, start + chunk - 1)
+        prompt = (LONG_ASK % (start, end)) + "\nالموضوع: " + topic[:400]
+        got = []
+        for attempt in range(2):
+            try:
+                out = await ai.ask([{"role": "user", "content": prompt}],
+                                   agent="summary", max_tokens=1600, db=db)
+            except Exception as e:
+                print("[ai] long round failed: %r" % e, flush=True)
+                break
+            if ai.looks_placeholder(out) or ai.looks_refusal(out):
+                print("[ai] round %d-%d had a gap, retrying" % (start, end),
+                      flush=True)
+                continue
+            for line in (out or "").splitlines():
+                line = line.strip().lstrip("-•*0123456789. ")
+                if "|" in line and len(line) > 12:
+                    got.append(line)
+            if got:
+                break
+        items.extend(got)
+        start = end + 1
+        if start > n:
+            break
+    # top up if the model came short
+    extra = 0
+    while len(items) < n and extra < 4:
+        extra += 1
+        need = n - len(items)
+        a, b = 1, min(50, need)
+        prompt = ((LONG_ASK % (a, b)) + "\nالموضوع: " + topic[:400]
+                  + "\nهذه دفعة إضافية مطلوبة، اكتب عناصر جديدة غير مكررة.")
+        try:
+            out = await ai.ask([{"role": "user", "content": prompt}],
+                               agent="summary", max_tokens=1600, db=db)
+        except Exception:
+            break
+        if ai.looks_placeholder(out) or ai.looks_refusal(out):
+            continue
+        for line in (out or "").splitlines():
+            line = line.strip().lstrip("-•*0123456789. ")
+            if "|" in line and len(line) > 12 and line not in items:
+                items.append(line)
+    return items[:n]
+
+
+def _php_from_items(items, title):
+    rows = []
+    for it in items:
+        text_part, _, src = it.partition("|")
+        rows.append("  [%s, %s]," % (_php_str(text_part.strip()),
+                                     _php_str(src.strip() or "—")))
+    body = "\n".join(rows)
+    return ("<?php\n// %s\n$items = [\n%s\n];\n"
+            "header('Content-Type: application/json; charset=utf-8');\n"
+            "$i = isset($_GET['i']) ? (int)$_GET['i'] : array_rand($items);\n"
+            "echo json_encode(['count' => count($items), "
+            "'item' => $items[$i] ?? null], JSON_UNESCAPED_UNICODE);\n"
+            "?>\n" % (title, body))
+
+
+def _php_str(v):
+    return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+async def _send_built_zip(update, fname, code, note):
+    import io as _io
+    import zipfile
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(fname, code)
+        z.writestr("README.txt", note)
+    buf.seek(0)
+    await update.message.reply_document(
+        document=buf, filename="ultrahost-file.zip",
+        caption="الملف كامل في ZIP، جاهز للرفع.")
+
+
 async def _send_bot_zip(update, u, code):
     """Package code the AI wrote into a zip the user can keep and upload."""
     import io as _io
@@ -778,10 +877,50 @@ async def _ai_chat(update, ctx, db, uid, u, text):
         return
     hist = ai.history(u)
     agent = ai.pick_agent(text)
+    big = _big_request(text)
+    low_txt = (text or "").lower()
+    if big and (agent == "bot" or "بوت" in low_txt or "php" in low_txt
+                or "بايثون" in low_txt or "ملف" in low_txt):
+        await update.message.reply_text(
+            "سأجهّز %d عنصرًا في ملف واحد. قد يستغرق ذلك دقيقة أو دقيقتين." % big)
+        items = await _ai_build_items(db, big, text)
+        if not items:
+            await update.message.reply_text(
+                "لم أستطع تجهيز العناصر الآن. حاول مرة أخرى بعد قليل.")
+            return
+        if "php" in (text or "").lower():
+            code = _php_from_items(items, "UltraHost")
+            fname = "hadiths.php"
+        else:
+            code = ("ITEMS = [\n"
+                    + "\n".join("    %r," % it for it in items) + "\n]\n")
+            fname = "items.py"
+        ai.consume(db, uid, u)
+        db.mark()
+        note = ("عدد العناصر: %d\n"
+                "الملف %s جاهز للرفع بكلمة upload، وسيُفحص أمنيًا قبل الحفظ."
+                % (len(items), fname))
+        try:
+            await _send_built_zip(update, fname, code, note)
+        except Exception as e:
+            print("[ai] built zip send failed: %r" % e, flush=True)
+            await update.message.reply_text(
+                "جهّزت الملف لكن إرساله فشل. حاول مرة أخرى.")
+            return
+        await update.message.reply_text(
+            "الملف وصل، وفيه %d عنصرًا فعليًا (طلبت %d)." % (len(items), big))
+        return
     hist.append({"role": "user", "content": (text or "")[:4000]})
     note = await update.message.reply_text("بفكر...")
     try:
         out = await ai.ask(hist[-20:], agent=agent, db=db)
+        if ai.looks_refusal(out):
+            print("[ai] refusal reply, retrying once", flush=True)
+            hist.append({"role": "user",
+                         "content": "أعد الطلب: لا تقل إنك لا تستطيع إرسال "
+                                    "ملفات. أعد الكود كاملًا في ردك فقط."})
+            out = await ai.ask(hist[-20:], agent=agent, db=db)
+            hist.pop()
     except Exception as e:
         print("[ai] chat failed: %r" % e, flush=True)
         try:
