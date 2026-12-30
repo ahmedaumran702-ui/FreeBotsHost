@@ -188,6 +188,31 @@ def remove_site(u, uid, sid):
     return None
 
 
+def _own_tree(dest, uid):
+    """Give a site's files to the uid that will run them (never via symlinks)."""
+    try:
+        import runner as _r
+        n = _r._alloc_num(uid)
+    except Exception:
+        return
+    try:
+        os.lchown(dest, n, n)
+        os.chmod(dest, 0o700)
+    except OSError:
+        pass
+    for root, _dirs, files in os.walk(dest):
+        for fn in files:
+            fp = os.path.join(root, fn)
+            try:
+                if os.path.islink(fp):
+                    os.lchown(fp, n, n)
+                else:
+                    os.chown(fp, n, n, follow_symlinks=False)
+                    os.chmod(fp, 0o600)
+            except OSError:
+                pass
+
+
 class PhpSites:
     """Keeps one PHP built-in server running per PHP site, started on demand."""
 
@@ -206,11 +231,21 @@ class PhpSites:
         dest = user_site_dir(uid, site["id"])
         if not os.path.isdir(dest):
             return None
+        _own_tree(dest, uid)
         log_path = os.path.join(config.DATA_DIR, "site-%s-%s.log" % (uid, site["id"]))
         log = open(log_path, "ab", buffering=0)
         try:
+            import runner as _runner
+            # C1: a user's PHP site is user code. It runs as that user's own
+            # uid with a scrubbed environment (no bot token, no API keys, no
+            # DATABASE_URL) and the same memory/process limits as a bot.
+            _n = _runner._alloc_num(uid)
+            _env = {"PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "HOME": dest, "TMPDIR": dest,
+                    "PHP_CLI_SERVER_WORKERS": "2"}
             p = await asyncio.create_subprocess_exec(
                 "php", "-S", "127.0.0.1:%d" % port, "-t", dest,
+                env=_env, preexec_fn=_runner._limits_for(uid, 256),
                 stdout=log, stderr=asyncio.subprocess.STDOUT, cwd=dest)
         except Exception as e:
             print("[sites] php start failed: %r" % e, flush=True)
