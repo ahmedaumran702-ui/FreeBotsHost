@@ -38,10 +38,10 @@ ABOUT_TEXT = ("بوت استضافة بوتات ومواقع تليجرام.\n"
               "عندنا خطتين: خطة مجانية وخطة Pro مدفوعة.\n\n"
               "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
               "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.\n\n"
-              "ارفع ملفات بايثون أو PHP، وبعد الفحص هتلاقيها بكلمة files وتشغّلها بنفسك.\n"
-              "وكمان ارفع موقع جاهز (zip فيه index.html أو ملف HTML واحد) وتاخد رابط شغال.\n"
+              "ارفع ملفات بايثون أو PHP، وبعد الفحص ستجدها بكلمة files وتشغّلها بنفسك.\n"
+              "وأيضًا ارفع موقع جاهز (zip يحتوي على index.html أو ملف HTML واحد) وتحصل على رابط يعمل.\n"
               "رفع البوت 5 نقاط، ورفع الموقع 10 نقاط.\n"
-              "للمساعدة كلم صاحب البوت.")
+              "للمساعدة تواصل مع صاحب البوت.")
 
 
 async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -56,14 +56,14 @@ def _slug_ok(db, slug):
         return False, "الاسم لازم يكون من %d لـ %d حرف." % (
             config.SITE_SLUG_MIN, config.SITE_SLUG_MAX)
     if not re.match(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", slug):
-        return False, ("الاسم بحروف إنجليزي صغيرة وأرقام وشرطة بس، "
+        return False, ("الاسم بحروف إنجليزي صغيرة وأرقام وشرطة فقط، "
                        "ومايبدأش ولا ينتهي بشرطة.")
     if "--" in slug:
-        return False, "مفيش شرطتين ورا بعض."
+        return False, "لا يوجد شرطتين ورا بعض."
     if slug in config.SITE_SLUG_RESERVED:
-        return False, "الاسم ده محجوز عندنا، اختار غيره."
+        return False, "هذا الاسم محجوز عندنا، اختر غيره."
     if sites.find_site_by_slug(db.state, slug)[1]:
-        return False, "الاسم ده مستخدم بالفعل، اختار غيره."
+        return False, "هذا الاسم مستخدم بالفعل، اختر غيره."
     return True, ""
 
 
@@ -73,14 +73,14 @@ async def _slug_input(update, ctx, db, uid, u, text):
     ok, why = _slug_ok(db, slug)
     if not ok:
         ctx.user_data["user_await"] = ("siteslug", 0)
-        await update.message.reply_text(why + "\n\nابعت اسم تاني.")
+        await update.message.reply_text(why + "\n\nأرسل اسمًا آخر.")
         return
     if cf.enabled():
         try:
             if await cf.project_taken(slug):
                 ctx.user_data["user_await"] = ("siteslug", 0)
                 await update.message.reply_text(
-                    "الاسم ده محجوز على الشبكة. ابعت اسم تاني.")
+                    "هذا الاسم محجوز على الشبكة. أرسل اسمًا آخر.")
                 return
         except Exception as e:
             print("[slug] check failed: %r" % e, flush=True)
@@ -88,7 +88,7 @@ async def _slug_input(update, ctx, db, uid, u, text):
     ctx.user_data["user_await"] = ("site", 0)
     await update.message.reply_text(
         "تمام. رابط موقعك هيكون: %s.pages.dev\n"
-        "دلوقتي ابعت الموقع نفسه (zip أو ملف HTML) كـ Document." % slug,
+        "الآن أرسل الموقع نفسه (zip أو ملف HTML) كـ Document." % slug,
         reply_markup=util.section_kb())
 
 
@@ -137,17 +137,17 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             print("[owner] notify failed: %r" % e, flush=True)
     if u.get("blocked"):
-        await update.message.reply_text("حسابك متوقف. كلم صاحب البوت.")
+        await update.message.reply_text("حسابك متوقف. تواصل مع صاحب البوت.")
         return
     if (db.state["settings"].get("maintenance")
             and not db.is_admin(uid)):
         await update.message.reply_text(
             db.state["settings"].get("maintenance_text")
-            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+            or "البوت قيد التحديث الآن، حاول مرة أخرى بعد قليلًا.")
         return
     missing = await util.missing_channels(ctx.bot, db, uid)
     if missing:
-        await update.message.reply_text("لازم تشترك في القنوات دي الأول:",
+        await update.message.reply_text("لازم تشترك في هذه القنوات الأول:",
                                         reply_markup=util.join_kb(missing))
         return
     plan = "Pro" if db.pro_active(u) else "الخطة المجانية"
@@ -164,8 +164,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         reply_markup=util.main_menu(db.is_admin(uid)))
     if db.is_owner(uid):
         await update.message.reply_text(
-            "أنت مالك البوت: رفع الملفات والمواقع بلا حدود، ومفيش خصم نقاط "
-            "من رصيدك خالص. التحكم الكامل في لوحة التحكم.")
+            "أنت صاحب البوت: رفع الملفات والمواقع بلا حدود، ولا يوجد خصم نقاط "
+            "من رصيدك إطلاقًا. التحكم الكامل في لوحة التحكم.")
     if is_new and ref_by:
         await referral_reward(ctx.bot, db, ref_by)
 
@@ -179,8 +179,8 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         print("[doc] handler failed: %r" % e, flush=True)
         try:
             await update.message.reply_text(
-                "حصل خطأ غير متوقع وأنا بستقبل الملف. جرب تاني، ولو كرر معاك "
-                "ابعت الملف تاني بعد شوية.")
+                "حصل خطأ غير متوقع وأنا أستقبل الملف. حاول مرة أخرى، وإذا كرر معك "
+                "أرسل الملف مرة أخرى بعد قليل.")
         except Exception:
             pass
 
@@ -190,14 +190,14 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     u = db.user(uid)
     if not u:
-        await update.message.reply_text("ابعت /start الأول عشان نفتح حسابك.")
+        await update.message.reply_text("أرسل /start الأول لكي نفتح حسابك.")
         return
     if u.get("blocked"):
         return
     if db.state["settings"].get("maintenance") and not db.is_admin(uid):
         await update.message.reply_text(
             db.state["settings"].get("maintenance_text")
-            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+            or "البوت قيد التحديث الآن، حاول مرة أخرى بعد قليلًا.")
         return
     missing = await util.missing_channels(ctx.bot, db, uid)
     if missing:
@@ -213,11 +213,11 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     lang = util.lang_of(fname)
     if not lang:
-        await update.message.reply_text("ابعت ملف بايثون (.py) أو PHP (.php) بس.")
+        await update.message.reply_text("أرسل ملف بايثون (.py) أو PHP (.php) فقط.")
         return
     if db.pro_active(u) and u.get("pro_lang") and lang != u["pro_lang"]:
         await update.message.reply_text(
-            "اشتراكك Pro للـ %s بس. للغة التانية كلم المطور."
+            "اشتراكك Pro للـ %s فقط. للغة التانية تواصل مع المطور."
             % config.LANG_LABEL.get(u["pro_lang"], ""))
         return
     max_files, max_size = db.limits_for(uid, u)
@@ -229,8 +229,8 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     free_upload = db.is_owner(uid) or db.pro_active(u)
     if not free_upload and u.get("points", 0) < UPLOAD_COST:
         await update.message.reply_text(
-            "رصيدك مش كفاية: الرفع بيكلّف %d نقطة ومعاك %d.\n"
-            "جمّع نقاط من الهدية اليومية أو من رابط الدعوة بتاعك."
+            "رصيدك غير كافٍ: الرفع يكلّف %d نقطة ومعك %d.\n"
+            "جمّع نقاط من الهدية اليومية أو من رابط الدعوة الخاص بك."
             % (UPLOAD_COST, u.get("points", 0)))
         return
     if doc.file_size and doc.file_size > max_size:
@@ -259,12 +259,12 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             pass
         if verdict == "ban":
             await msg.edit_text(
-                "الملف اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+                "الملف حُظِّر: يحتوي على كود خطير، وماتخزنش وماشتغلش.\n"
                 "الحساب اتوقف.")
         else:
             await msg.edit_text(
-                "الملف ماترفعش: فيه استدعاء خطير (%s).\n"
-                "شيله من الكود وارفع تاني، وحسابك شغال عادي." % reason)
+                "الملف لم يُرفع: يحتوي على استدعاء خطير (%s).\n"
+                "أزله من الكود وارفع مرة أخرى، وحسابك يعمل بشكل طبيعي." % reason)
         return
     ok, out = await _syntax_check(path, lang)
     if not ok:
@@ -292,15 +292,15 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("استبدال", callback_data="f:replace"),
             InlineKeyboardButton("إلغاء", callback_data="f:replacecancel")]])
         await msg.edit_text(
-            "الملف ده عندك بالفعل: <b>%s</b>\n"
-            "اللغة: %s\nاتضاف: %s\nالحجم: من %s لـ %s\nالحالة دلوقتي: %s\n\n"
-            "لو استبدلته، النسخة الجديدة بتحل مكان القديمة في نفس المكان، "
+            "هذا الملف عندك بالفعل: <b>%s</b>\n"
+            "اللغة: %s\nاتضاف: %s\nالحجم: من %s لـ %s\nالحالة الآن: %s\n\n"
+            "إذا استبدلته، النسخة الجديدة تحل مكان القديمة في نفس المكان، "
             "وبتفضل نفس الإعدادات: التوكن وتاريخ الإضافة."
             % (_h.escape(old["name"], quote=False),
                "PHP" if lang == "php" else "بايثون", added_txt,
                util.fmt_size(old.get("size") or 0),
                util.fmt_size(doc.file_size or 0),
-               "شغال" if running else "متوقف"),
+               "يعمل" if running else "متوقف"),
             parse_mode="HTML", reply_markup=kb)
         return
     meta = {"name": fname, "file_id": doc.file_id, "lang": lang,
@@ -316,25 +316,25 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         meta["added"] = old.get("added", meta["added"])
         if runner.is_running(uid, fname):
             await runner.stop(uid, fname)
-            note = "\nالنسخة القديمة كانت شغالة واتوقفت. شغّل الملف تاني بكلمة files."
+            note = "\nالنسخة القديمة كانت تعمل واتوقفت. شغّل الملف مرة أخرى بكلمة files."
         u["files"][names.index(fname)] = meta
     else:
         u["files"].append(meta)
     cost_note = ""
     if db.is_owner(uid):
-        cost_note = "\nأنت المالك: مفيش خصم نقاط ورفع بلا حدود."
+        cost_note = "\nأنت المالك: لا يوجد خصم نقاط ورفع بلا حدود."
     elif db.pro_active(u):
-        cost_note = "\nاشتراك البوتات Pro: مفيش خصم نقاط."
+        cost_note = "\nاشتراك البوتات Pro: لا يوجد خصم نقاط."
     else:
         u["points"] = u.get("points", 0) - UPLOAD_COST
-        cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
+        cost_note = "\nاتخصم %d نقطة، رصيدك الآن: %d" % (UPLOAD_COST, u["points"])
     db.mark()
     print("[scan] accept uid=%s file=%s lang=%s size=%s"
           % (uid, fname, lang, doc.file_size or 0), flush=True)
     await msg.edit_text(
         "الفحص سليم والملف اتحفظ: %s%s%s\n"
         "روح على «ملفاتي» واختار الملف وشغّله بنفسك. "
-        "مش هيشتغل لوحده." % (fname, note, cost_note))
+        "لن يعمل تلقائيًا." % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
 
 
@@ -382,18 +382,18 @@ async def _sites_section(update, ctx, db, uid, u):
         rows.insert(0, [InlineKeyboardButton("رفع موقع جديد",
                                              callback_data="site:new")])
     if is_owner:
-        cost = "أنت المالك: رفع المواقع بلا حدود ومفيش خصم نقاط."
+        cost = "أنت المالك: رفع المواقع بلا حدود ولا يوجد خصم نقاط."
     elif db.site_active(u):
-        cost = "اشتراك استضافة المواقع: مفيش خصم نقاط."
+        cost = "اشتراك استضافة المواقع: لا يوجد خصم نقاط."
     else:
-        cost = "رفع الموقع بيكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
+        cost = "رفع الموقع يكلّف %d نقطة، ورصيدك %d." % (SITE_COST, u.get("points", 0))
     cap = ("من %d" % max_sites) if max_sites else "بلا حد"
     if blocks:
         txt = ("مواقعك (%d %s):\n\n%s\n\n%s"
                % (len(own), cap, "\n\n".join(blocks), cost))
     else:
-        txt = ("مفيش مواقع لسه. اضغط رفع موقع جديد.\n\n"
-               "ارفع ملف zip فيه index.html، أو ملف HTML واحد.\n"
+        txt = ("لا توجد مواقع بعد. اضغط رفع موقع جديد.\n\n"
+               "ارفع ملف zip يحتوي على index.html، أو ملف HTML واحد.\n"
                "الحد: %s موقع وحجم حتى %d ميجا.\n%s"
                % (cap, max_bytes // 1048576, cost))
     await update.message.reply_text(txt, reply_markup=util.section_kb())
@@ -409,7 +409,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     low = fname.lower()
     if not (low.endswith(".zip") or low.endswith(".html") or low.endswith(".htm")):
         await update.message.reply_text(
-            "ابعت الموقع كملف zip أو ملف HTML واحد.")
+            "أرسل الموقع كملف zip أو ملف HTML واحد.")
         return
     is_owner = db.is_owner(uid)
     is_pro = db.site_active(u) or is_owner
@@ -421,8 +421,8 @@ async def _site_upload(update, ctx, db, uid, u, doc):
     free_site = is_owner or db.site_active(u)
     if not free_site and u.get("points", 0) < SITE_COST:
         await update.message.reply_text(
-            "رصيدك مش كفاية: رفع الموقع بيكلّف %d نقطة ومعاك %d.\n"
-            "جمّع نقاط من الهدية اليومية أو من رابط الدعوة بتاعك."
+            "رصيدك غير كافٍ: رفع الموقع يكلّف %d نقطة ومعك %d.\n"
+            "جمّع نقاط من الهدية اليومية أو من رابط الدعوة الخاص بك."
             % (SITE_COST, u.get("points", 0)))
         return
     status = await update.message.reply_text("برفع الموقع...")
@@ -444,12 +444,12 @@ async def _site_upload(update, ctx, db, uid, u, doc):
             pass
         if verdict == "ban":
             await status.edit_text(
-                "الموقع اتحظّر: فيه كود خطير، وماتخزنش وماشتغلش.\n"
+                "الموقع حُظِّر: يحتوي على كود خطير، وماتخزنش وماشتغلش.\n"
                 "الحساب اتوقف.")
         else:
             await status.edit_text(
-                "الموقع ماترفعش: فيه استدعاء خطير (%s).\n"
-                "عدّله وارفع تاني، وحسابك شغال عادي." % reason)
+                "الموقع لم يُرفع: يحتوي على استدعاء خطير (%s).\n"
+                "عدّله وارفع مرة أخرى، وحسابك يعمل بشكل طبيعي." % reason)
         return
     name = fname.rsplit(".", 1)[0]
     try:
@@ -460,20 +460,20 @@ async def _site_upload(update, ctx, db, uid, u, doc):
             site = sites.install_html(db.state, u, uid, path, name,
                                       doc.file_size, slug=slug)
     except Exception as e:
-        await status.edit_text("الملف مش صالح كموقع: %s" % str(e)[:120])
+        await status.edit_text("الملف غير صالح كموقع: %s" % str(e)[:120])
         return
     if not sites.has_index(uid, site):
         sites.remove_site(u, uid, site["id"])
         await status.edit_text(
-            "الملف مرفوع بس مفيهوش index.html ولا index.php، فالموقع مش هيفتح.\n"
-            "ضيف index.html في أول المجلد وارفع تاني. ماتخصمش منك نقاط.")
+            "الملف مرفوع فقط لا يحتوي على index.html ولا index.php، فلن يفتح الموقع.\n"
+            "أضف index.html في أول المجلد وارفع مرة أخرى. لم تُخصم منك نقاط.")
         return
     if site["kind"] == "static":
         if not cf.enabled():
             sites.remove_site(u, uid, site["id"])
             await status.edit_text(
-                "استضافة المواقع مش متاحة دلوقتي، وماتخصمش منك نقاط.\n"
-                "جرب تاني بعد شوية.")
+                "استضافة المواقع غير متاحة الآن، ولم تُخصم منك نقاط.\n"
+                "حاول مرة أخرى بعد قليلًا.")
             return
         try:
             count = await cf.count_projects()
@@ -482,12 +482,12 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         if count >= config.SITE_ACCOUNT_GUARD:
             sites.remove_site(u, uid, site["id"])
             await status.edit_text(
-                "الاستضافة وصلت للحد الأقصى من المواقع دلوقتي.\n"
-                "الملف ماتخزنش وماتخصمش منك حاجة، وبلغنا صاحب البوت.")
+                "الاستضافة وصلت للحد الأقصى من المواقع الآن.\n"
+                "الملف لم يُخزَّن وماتخصمش منك شيء، وبلغنا صاحب البوت.")
             for _oid in config.OWNER_IDS:
                 try:
                     await ctx.bot.send_message(
-                        _oid, "تنبيه: مواقع Cloudflare وصلت %d مشروع، "
+                        _oid, "تنبيه: وصلت مواقع Cloudflare إلى %d مشروع، "
                               "وقفنا قبول مواقع جديدة." % count,
                         disable_notification=False)
                 except Exception:
@@ -501,7 +501,7 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         except Exception as e:
             sites.remove_site(u, uid, site["id"])
             await status.edit_text(
-                "الموقع ماترفعش على الشبكة: %s\nماتخصمش منك نقاط، جرب تاني."
+                "الموقع لم يُرفع على الشبكة: %s\nلم تُخصم منك نقاط، حاول مرة أخرى."
                 % str(e)[:120])
             return
         site["url"] = url
@@ -523,16 +523,16 @@ async def _site_upload(update, ctx, db, uid, u, doc):
         print("[sites] backup failed: %r" % e, flush=True)
     cost_note = ""
     if is_owner:
-        cost_note = "\nأنت المالك: مفيش خصم نقاط ورفع بلا حدود."
+        cost_note = "\nأنت المالك: لا يوجد خصم نقاط ورفع بلا حدود."
     elif db.site_active(u):
-        cost_note = "\nاشتراك استضافة المواقع: مفيش خصم نقاط."
+        cost_note = "\nاشتراك استضافة المواقع: لا يوجد خصم نقاط."
     else:
         u["points"] = u.get("points", 0) - SITE_COST
-        cost_note = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (SITE_COST, u["points"])
+        cost_note = "\nاتخصم %d نقطة، رصيدك الآن: %d" % (SITE_COST, u["points"])
     db.mark()
     link = sites.public_url(uid, site)
     share = "https://t.me/share/url?url=%s&text=%s" % (
-        quote(link, safe=""), quote("شوف الموقع اللي عملته", safe=""))
+        quote(link, safe=""), quote("اعرض الموقع التي عملته", safe=""))
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("فتح الموقع", url=link)],
                                [InlineKeyboardButton("مشاركة الرابط", url=share)]])
     await status.edit_text(
@@ -543,11 +543,11 @@ async def _site_upload(update, ctx, db, uid, u, doc):
 
 async def send_files_list(msg, db, runner, uid, u):
     if not u["files"]:
-        await msg.reply_text("مفيش ملفات لسه. ارفع ملف بكلمة upload.")
+        await msg.reply_text("لا توجد ملفات بعد. ارفع ملف بكلمة upload.")
         return
     max_files, _ = db.limits_for(uid, u)
     await msg.reply_text(
-        "ملفاتك (%d/%s) - دوس على أي ملف للتحكم فيه:"
+        "ملفاتك (%d/%s) - اضغط على أي ملف للتحكم به:"
         % (len(u["files"]), "∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)),
         reply_markup=util.files_kb(u, runner, uid))
 
@@ -556,7 +556,7 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     try:
         meta = u["files"][idx]
     except IndexError:
-        await update.message.reply_text("الملف ده مش موجود دلوقتي.")
+        await update.message.reply_text("هذا الملف غير موجود الآن.")
         return
     menu_btns = {util.BTN_MENU, util.BTN_UPLOAD, util.BTN_FILES, util.BTN_PRO,
                  util.BTN_GIFT, util.BTN_INVITE, util.BTN_ACCOUNT,
@@ -567,8 +567,8 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     if not re.match(TOKEN_RE, text):
         ctx.user_data["user_await"] = ("token", idx)
         await update.message.reply_text(
-            "التوكن ده شكله غلط. ابعت توكن البوت زي ما BotFather دهولك"
-            "(أرقام:حروف)، أو ابعت كلمة الغاء للإلغاء.")
+            "هذا التوكن غير صحيح. أرسل توكن البوت كما أعطاه لك BotFather"
+            "(أرقام:حروف)، أو أرسل كلمة الغاء للإلغاء.")
         return
     meta["token"] = text
     path = os.path.join(util.user_dir(uid), meta["name"])
@@ -586,9 +586,9 @@ async def _token_input(update, ctx, db, runner, uid, u, idx, text):
     db.mark()
     reply = "اتسجل التوكن الجديد."
     if replaced:
-        reply += "واتغيّر جوه الملف نفسه."
+        reply += "واتغيّر داخل الملف نفسه."
     else:
-        reply += "هيتبعت للبوت بتاعك كمتغير بيئة BOT_TOKEN وقت التشغيل."
+        reply += "سيُرسَل للبوت الخاص بك كمتغير بيئة BOT_TOKEN وقت التشغيل."
     if runner.is_running(uid, meta["name"]):
         await runner.stop(uid, meta["name"])
         ok, msg2 = await runner.start(uid, meta["name"], path, meta["lang"],
@@ -608,24 +608,24 @@ async def _users_input(update, ctx, db, runner, uid, u, idx, text):
     try:
         meta = u["files"][idx]
     except IndexError:
-        await update.message.reply_text("الملف مش موجود.")
+        await update.message.reply_text("الملف غير موجود.")
         return
     raw = (text or "").strip().translate(_AR_TO_ASCII)
     raw = raw.replace(",", "").replace("\u066c", "").replace(" ", "")
     if not raw.isdigit():
         await update.message.reply_text(
-            "محتاج رقم صحيح. مثال: 115\n"
-            "ولو عايز ترجع للعدّ التلقائي، افتح لوحة الملف واضغط "
+            "يجب إرسال رقم صحيح. مثال: 115\n"
+            "وإذا تريد ترجع للعدّ التلقائي، افتح لوحة الملف واضغط "
             "«رجوع للعدّ التلقائي».")
         return
     n = int(raw)
     if n > 100000000:
-        await update.message.reply_text("الرقم كبير أوي. ابعت رقم أصغر.")
+        await update.message.reply_text("الرقم كبير جدًا. أرسل رقم أصغر.")
         return
     meta["users_manual"] = n
     db.mark()
     await update.message.reply_text(
-        "تمام، %s هيعرض «%s»."
+        "تمام، %s سيعرض «%s»."
         % (meta["name"], util.users_primary(uid, meta["name"], meta)[0]),
         reply_markup=util.section_kb())
 
@@ -637,19 +637,19 @@ async def _env_input(update, ctx, db, runner, uid, u, idx, text):
     try:
         meta = u["files"][idx]
     except IndexError:
-        await update.message.reply_text("الملف مش موجود.")
+        await update.message.reply_text("الملف غير موجود.")
         return
     raw = text.strip()
     if "=" not in raw:
         await update.message.reply_text(
             "الصيغة لازم تكون NAME=VALUE. مثال: API_KEY=abc123\n"
-            "جرب تاني.")
+            "حاول مرة أخرى.")
         return
     key, _, val = raw.partition("=")
     key, val = key.strip(), val.strip()
     if not _ENV_KEY.match(key):
         await update.message.reply_text(
-            "اسم المتغير لازم يبدأ بحرف أو _ ويكون حروف إنجليزي وأرقام و _ بس.\n"
+            "اسم المتغير لازم يبدأ بحرف أو _ ويكون حروف إنجليزي وأرقام و _ فقط.\n"
             "مثال: API_KEY")
         return
     env = meta.setdefault("env", {})
@@ -666,12 +666,12 @@ async def _env_input(update, ctx, db, runner, uid, u, idx, text):
     kb = None
     if running:
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("إعادة تشغيل عشان يقرأها",
+            InlineKeyboardButton("إعادة تشغيل لكي يقرأها",
                                  callback_data="f:restart:%d" % idx)]])
     await update.message.reply_text(
         "اتحفظ المتغير %s في %s.\n%s"
         % (key, meta["name"],
-           "البوت شغال دلوقتي، فلازم تعيد تشغيله عشان يقرا المتغير الجديد."
+           "البوت يعمل الآن، فلازم تعيد تشغيله لكي يقرا المتغير الجديد."
            if running else "هيتقرأ أول ما تشغّل البوت."),
         reply_markup=kb)
 
@@ -683,13 +683,13 @@ async def _sched_input(update, ctx, db, runner, uid, u, idx, which, text):
     try:
         meta = u["files"][idx]
     except IndexError:
-        await update.message.reply_text("الملف مش موجود.")
+        await update.message.reply_text("الملف غير موجود.")
         return
     t = text.strip().replace("\u0660", "0")
     m = _TIME_RE.match(t)
     if not m:
         await update.message.reply_text(
-            "الوقت لازم يكون بالشكل HH:MM زي 07:30 أو 23:00. جرب تاني.")
+            "الوقت لازم يكون بالشكل HH:MM مثل 07:30 أو 23:00. حاول مرة أخرى.")
         return
     hhmm = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
     sc = meta.setdefault("sched", {})
@@ -697,10 +697,10 @@ async def _sched_input(update, ctx, db, runner, uid, u, idx, which, text):
     db.mark()
     label = "التشغيل" if which == "on" else "الإيقاف"
     await update.message.reply_text(
-        "تمام، وقت %s لـ %s بقى %s بتوقيت مصر.\n"
+        "تمام، وقت %s لـ %s أصبح %s بتوقيت مصر.\n"
         "التشغيل: %s\nالإيقاف: %s"
         % (label, meta["name"], hhmm,
-           sc.get("on") or "مش محدد", sc.get("off") or "مش محدد"),
+           sc.get("on") or "غير محدد", sc.get("off") or "غير محدد"),
         reply_markup=util.section_kb())
 
 
@@ -722,13 +722,13 @@ def _ai_split(text, size=3800):
 async def _ai_chat(update, ctx, db, uid, u, text):
     if not ai.enabled():
         await update.message.reply_text(
-            "الذكاء الاصطناعي مش متاح دلوقتي. جرب تاني بعد شوية.")
+            "الذكاء الاصطناعي غير متاح الآن. حاول مرة أخرى بعد قليلًا.")
         return
     ok, used, limit = ai.quota(db, uid, u)
     if not ok:
         await update.message.reply_text(
-            "خلصت رسايل الذكاء النهاردة (%d رسالة).\n"
-            "ارجع بكرة، أو ابدأ محادثة جديدة لما تحب." % limit)
+            "خلصت رسايل الذكاء اليوم (%d رسالة).\n"
+            "ارجع غدًا، أو ابدأ محادثة جديدة لما تحب." % limit)
         return
     hist = ai.history(u)
     hist.append({"role": "user", "content": (text or "")[:4000]})
@@ -741,7 +741,7 @@ async def _ai_chat(update, ctx, db, uid, u, text):
             hist.pop()
         except IndexError:
             pass
-        await note.edit_text("الذكاء مش متاح دلوقتي، جرب تاني بعد شوية.")
+        await note.edit_text("الذكاء غير متاح الآن، حاول مرة أخرى بعد قليلًا.")
         return
     ai.consume(db, uid, u)
     hist.append({"role": "assistant", "content": out[:4000]})
@@ -754,7 +754,7 @@ async def _ai_chat(update, ctx, db, uid, u, text):
     for part in _ai_split(out):
         await update.message.reply_text(part)
     await update.message.reply_text(
-        "فاضل لك %d رسالة النهاردة." % max(0, limit - used - 1),
+        "متبقٍ لك %d رسالة اليوم." % max(0, limit - used - 1),
         reply_markup=util.ai_kb())
 
 
@@ -765,7 +765,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     u = db.user(uid)
     if not u:
-        await update.message.reply_text("ابعت /start الأول عشان نفتح حسابك.")
+        await update.message.reply_text("أرسل /start الأول لكي نفتح حسابك.")
         return
     if u.get("blocked"):
         return
@@ -773,7 +773,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             and not db.is_admin(uid)):
         await update.message.reply_text(
             db.state["settings"].get("maintenance_text")
-            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+            or "البوت قيد التحديث الآن، حاول مرة أخرى بعد قليلًا.")
         return
     text = (update.message.text or "").strip()
     word = util.norm(text)
@@ -808,7 +808,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "اكتب اسم الموقع الأول: حروف إنجليزي صغيرة وأرقام وشرطة، "
             "من %d لـ %d حرف.\n"
-            "الرابط هيبقى <الاسم>.pages.dev، مثال: ahmed-news"
+            "الرابط سيكون <الاسم>.pages.dev، مثال: ahmed-news"
             % (config.SITE_SLUG_MIN, config.SITE_SLUG_MAX),
             reply_markup=util.section_kb())
         return
@@ -820,8 +820,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["ai_mode"] = True
         ok, used, limit = ai.quota(db, uid, u)
         await update.message.reply_text(
-            "اسأل الذكاء الاصطناعي عن أي حاجة تخص بوتك أو كودك.\n"
-            "معاك %d رسالة النهاردة، وفاضل %d.\n"
+            "اسأل الذكاء الاصطناعي عن أي شيء تخص بوتك أو كودك.\n"
+            "معك %d رسالة اليوم، ومتبقٍ %d.\n"
             "«محادثة جديدة» بتبدأ من الأول." % (limit, max(0, limit - used)),
             reply_markup=util.ai_kb())
         return
@@ -849,13 +849,13 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if word == util.BTN_TIPS:
         await update.message.reply_text(
-            "نصائح مهمة عشان البوت بتاعك يفضل شغال:\n"
-            "1) لو بتستخدم مكتبة طلبات خام زي urllib، خلي مهلة الـ long-poll "
+            "نصائح مهمة لكي يبقى البوت الخاص بك يعمل:\n"
+            "1) إذا كنت تستخدم مكتبة طلبات خام مثل urllib، اجعل مهلة الـ long-poll "
             "قصيرة (10 ثواني) - المهالات الطويلة ممكن تنقطع على السيرفر.\n"
-            "2) سجّل توكن البوت بتاعك من زرار تغيير التوكن عشان يتفضل محفوظ.\n"
-            "3) راقب السجلات من زرار السجلات أول بأول - أي خطأ هيظهر هناك.\n"
-            "4) البوت بيتعاد تشغيله لوحده لو وقع - هيوصلك إشعار بده.\n"
-            "5) حمّل نسخة من ملفك كل شوية من زرار تحميل نسخة.",
+            "2) سجّل توكن البوت الخاص بك من زر تغيير التوكن لكي يتفضل محفوظ.\n"
+            "3) راقب السجلات من زر السجلات أول بأول - أي خطأ هيظهر هناك.\n"
+            "4) البوت يُعاد تشغيله تلقائيًا إذا توقف - سيصلك إشعار بذلك.\n"
+            "5) حمّل نسخة من ملفك كل قليلًا من زر تحميل نسخة.",
             reply_markup=util.section_kb())
         return
     if word == util.BTN_USEFUL:
@@ -872,9 +872,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if word == util.BTN_UPLOAD:
         await update.message.reply_text(
-            "عايز ترفع إيه؟\n\n"
+            "تريد ترفع إيه؟\n\n"
             "بوت: ملف بايثون (.py) أو PHP (.php) هيتفحص وبعدها تشغّله من كلمة files (5 نقاط).\n"
-            "موقع: ملف zip فيه index.html أو ملف HTML واحد، وهيديك رابط جاهز (10 نقاط).",
+            "موقع: ملف zip يحتوي على index.html أو ملف HTML واحد، وهيديك رابط جاهز (10 نقاط).",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("رفع بوت", callback_data="up:bot"),
                 InlineKeyboardButton("رفع موقع", callback_data="site:new")]]))
@@ -892,7 +892,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "الاسم: %s\nالرقم (ID): <code>%d</code>\n"
             "اشتراك البوتات: %s\nاشتراك المواقع: %s\n"
             "النقاط: %d\n"
-            "الملفات: %d / %s (شغالة دلوقتي: %d)\n"
+            "الملفات: %d / %s (تعمل الآن: %d)\n"
             "المواقع: %d\n"
             "دعوت: %d\nرابط دعوتك: https://t.me/%s?start=%d"
             % (u["name"], uid, util.fmt_plan(db, u), util.fmt_site_plan(db, u),
@@ -907,7 +907,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         link = "https://t.me/%s?start=%d" % (me.username, uid)
         share = "https://t.me/share/url?url=%s&text=%s" % (
             quote(link, safe=""),
-            quote("بوت استضافة بوتات تليجرام: ارفع بوتك وشغّله من غير سيرفر", safe=""))
+            quote("بوت استضافة بوتات تليجرام: ارفع بوتك وشغّله دون سيرفر", safe=""))
         rows = []
         try:
             rows.append([InlineKeyboardButton(
@@ -917,7 +917,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         rows.append([InlineKeyboardButton("مشاركة الرابط", url=share)])
         await update.message.reply_text(
             "رابط دعوتك الخاص:\n%s\n\nكل دعوة ناجحة = %d نقطة هدية.\n"
-            "دعوت لحد دلوقتي: %d" % (link, INVITE_REWARD, u.get("refs", 0)),
+            "دعوت لحد الآن: %d" % (link, INVITE_REWARD, u.get("refs", 0)),
             reply_markup=InlineKeyboardMarkup(rows))
     elif word == util.BTN_GIFT:
         await _gift(update, db, u)
@@ -930,16 +930,16 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("الاشتراكات",
                                         reply_markup=util.section_kb())
         await update.message.reply_text(
-            "عندنا اشتراكين منفصلين، كل واحد بمدة وتاريخ انتهاء لوحده:\n"
+            "عندنا اشتراكين منفصلين، كل واحد بمدة وتاريخ انتهاء تلقائيًا:\n"
             "1) اشتراك بوتات: ملفات بلا حدود وحجم حتى 20 ميجا.\n"
             "2) اشتراك استضافة مواقع: 5 مواقع وحجم الموقع حتى 20 ميجا.\n\n"
-            "اختار اللي يناسبك:",
+            "اختر الذي يناسبك:",
             reply_markup=kb)
     elif not db.is_admin(uid):
         await update.message.reply_text(
-            "مش فاهم الطلب.\nابعت كلمة من الكلمات دي:\n"
+            "لم أفهم الطلب.\nأرسل كلمة من هذه الكلمات:\n"
             + util.menu_hint(False)
-            + "\nأو /start لو القايمة مش ظاهرة.",
+            + "\nأو /start إذا كانت القائمة غير ظاهرة.",
             reply_markup=util.main_menu(False))
 
 
@@ -949,30 +949,30 @@ USEFUL_MAX = 50
 async def _useful_input(update, ctx, db, uid, text):
     """The owner sends one bot username after pressing «إضافة بوت»."""
     if not db.is_admin(uid):
-        await update.message.reply_text("البوتات المفيدة بيديرها المالك بس.")
+        await update.message.reply_text("البوتات المفيدة يديرها المالك فقط.")
         return
     if util.norm(text) in (util.MENU_WORDS + [util.BTN_MENU, util.BTN_BACK,
                                               util.BTN_PANEL]):
         await update.message.reply_text(
-            "اتلغى. مفيش حاجة اتضافت.",
+            "اتلغى. لا يوجد شيء اتضافت.",
             reply_markup=util.main_menu(True))
         return
     uname = util.parse_username(text)
     if not uname:
         ctx.user_data["user_await"] = ("useful", 0)
         await update.message.reply_text(
-            "اليوزر ده شكله غلط. ابعت يوزر البوت زي @MyBot أو https://t.me/MyBot، "
-            "أو ابعت cancel للإلغاء.")
+            "هذا المستخدم غير صحيح. أرسل معرف البوت مثل @MyBot أو https://t.me/MyBot، "
+            "أو أرسل cancel للإلغاء.")
         return
     s = db.state["settings"]
     bots = s.setdefault("useful_bots", [])
     if any((b.get("username") or "").lower() == uname.lower() for b in bots):
-        await update.message.reply_text("البوت ده مضاف أصلاً: @%s" % uname,
+        await update.message.reply_text("هذا البوت مضاف أصلاً: @%s" % uname,
                                         reply_markup=util.main_menu(True))
         return
     if len(bots) >= USEFUL_MAX:
         await update.message.reply_text(
-            "القايمة وصلت الحد (%d بوت). شيل واحد قبل ما تضيف." % USEFUL_MAX,
+            "القائمة وصلت الحد (%d بوت). أزل واحدًا قبل ما تضيف." % USEFUL_MAX,
             reply_markup=util.main_menu(True))
         return
     title = None
@@ -997,29 +997,29 @@ def _next_cid(chs):
 async def _channel_input(update, ctx, db, uid, text):
     """The owner sends one channel link after pressing «إضافة قناة»."""
     if not db.is_admin(uid):
-        await update.message.reply_text("القنوات المفيدة بيديرها المالك بس.")
+        await update.message.reply_text("القنوات المفيدة يديرها المالك فقط.")
         return
     if util.norm(text) in (util.MENU_WORDS + [util.BTN_MENU, util.BTN_BACK,
                                               util.BTN_PANEL]):
         await update.message.reply_text(
-            "اتلغى. مفيش حاجة اتضافت.", reply_markup=util.main_menu(True))
+            "اتلغى. لا يوجد شيء اتضافت.", reply_markup=util.main_menu(True))
         return
     url = util.parse_channel_link(text)
     if not url:
         ctx.user_data["user_await"] = ("usefulch", 0)
         await update.message.reply_text(
-            "اللينك ده شكله غلط. ابعت لينك القناة زي https://t.me/mychannel "
-            "أو لينك دعوة زي https://t.me/+xxxxxxxx، أو ابعت cancel للإلغاء.")
+            "هذا الرابط غير صحيح. أرسل رابط القناة مثل https://t.me/mychannel "
+            "أو رابط دعوة مثل https://t.me/+xxxxxxxx، أو أرسل cancel للإلغاء.")
         return
     s = db.state["settings"]
     chs = s.setdefault("useful_channels", [])
     if any((c.get("url") or "") == url for c in chs):
-        await update.message.reply_text("القناة دي مضافة أصلاً.",
+        await update.message.reply_text("هذه القناة مضافة أصلاً.",
                                         reply_markup=util.main_menu(True))
         return
     if len(chs) >= USEFUL_MAX:
         await update.message.reply_text(
-            "القايمة وصلت الحد (%d قناة). شيل واحدة قبل ما تضيف." % USEFUL_MAX,
+            "القائمة وصلت الحد (%d قناة). أزل واحدة قبل ما تضيف." % USEFUL_MAX,
             reply_markup=util.main_menu(True))
         return
     cid = _next_cid(chs)
@@ -1045,19 +1045,19 @@ async def _channel_input(update, ctx, db, uid, text):
 async def _gift(update, db, u):
     s = db.state["settings"]
     if not s.get("gift_enabled"):
-        await update.message.reply_text("الهدية متوقفة دلوقتي.",
+        await update.message.reply_text("الهدية متوقفة الآن.",
                                         reply_markup=util.section_kb())
         return
     now = time.time()
     if now - u.get("last_gift", 0) < 86400:
         left = int((86400 - (now - u["last_gift"])) / 3600) + 1
-        await update.message.reply_text("خدت هديتك النهاردة. تعالى بعد %d ساعة." % left,
+        await update.message.reply_text("خدت هديتك اليوم. عُد بعد %d ساعة." % left,
                                         reply_markup=util.section_kb())
         return
     u["last_gift"] = int(now)
     amount = int(s.get("gift_amount", 5))
     u["points"] = u.get("points", 0) + amount
     txt = s.get("gift_text", "هدية اليوم: {amount} نقطة").format(amount=amount)
-    txt += "\nرصيدك دلوقتي: %d نقطة" % u["points"]
+    txt += "\nرصيدك الآن: %d نقطة" % u["points"]
     db.mark()
     await update.message.reply_text(txt, reply_markup=util.section_kb())
