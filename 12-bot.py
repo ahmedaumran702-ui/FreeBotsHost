@@ -26,8 +26,8 @@ DESC_SHORT = ("استضف بوتاتك ومواقعك: بايثون وPHP ومو
 DESC_LONG = ("استضافة بوتات تليجرام ومواقع - خطة مجانية وخطة Pro:\n"
              "ارفع ملفات بايثون (.py) أو PHP (.php)، وبعد الفحص شغّلها ووقّفها "
              "وراجع سجلاتها من كلمة files.\n"
-             "وكمان ارفع موقع جاهز (ملف zip فيه index.html أو ملف HTML واحد) "
-             "وهتاخد رابط شغال على طول من كلمة sites.\n"
+             "وأيضًا ارفع موقع جاهز (ملف zip يحتوي على index.html أو ملف HTML واحد) "
+             "وستحصل على رابط يعمل مباشرة من كلمة sites.\n"
              "الخطة المجانية: 3 ملفات، كل ملف حتى 1 ميجا، وموقع واحد حتى 3 ميجا.\n"
              "خطة Pro: ملفات بلا حدود وحجم حتى 20 ميجا، و5 مواقع حتى 20 ميجا.")
 
@@ -117,10 +117,10 @@ async def cmd_claim(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         db.mark()
         await db.save(force=True)
         await refresh_commands(ctx.bot, update.effective_user.id)
-        await update.message.reply_text("إنت دلوقتي مالك البوت.")
+        await update.message.reply_text("أنت الآن صاحب البوت.")
         await handlers_owner.show_panel(update.message, db)
     else:
-        await update.message.reply_text("الرمز غلط.")
+        await update.message.reply_text("الرمز غير صحيح.")
 
 
 async def _wh_proxy(request):
@@ -165,7 +165,7 @@ async def _on_error(update, ctx):
     try:
         msg = getattr(update, "effective_message", None) if update else None
         if msg:
-            await msg.reply_text("حصل خطأ غير متوقع، جرب تاني.")
+            await msg.reply_text("حصل خطأ غير متوقع، حاول مرة أخرى.")
     except Exception:
         pass
 
@@ -460,14 +460,14 @@ async def _crash_alert(app, uid, fname, code, tail):
     u = db.user(uid)
     idx = _file_index(u, fname)
     import html as _html
-    body = (tail or "").strip() or "مفيش سجلات متسجلة."
+    body = (tail or "").strip() or "لا يوجد سجلات متسجلة."
     txt = ("بوتك وقف يا صاحب البوت. الخطأ كذا:\n<pre>%s</pre>\n"
-           "لو مشتغلش لوحده، دوس الزرار اللي تحت."
+           "إذا لم يعمل تلقائيًا، اضغط الزر أدناه."
            % _html.escape(body[-1200:], quote=False))
     kb = None
     if idx is not None:
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("شغّله تاني", callback_data="f:restart:%d" % idx)]])
+            InlineKeyboardButton("شغّله مرة أخرى", callback_data="f:restart:%d" % idx)]])
     try:
         await app.bot.send_message(uid, txt, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
@@ -560,9 +560,9 @@ async def _mem_loop(app):
                 try:
                     await app.bot.send_message(
                         uid,
-                        "بوتك %s بياخد %.0f ميجا رام، أكتر من حد خطتك (%d ميجا). "
-                        "لو السيرفر اتملى البوت ممكن يتقفل، فاقفل الملفات اللي "
-                        "مش محتاجها أو خفف شغل البوت."
+                        "بوتك %s يستهلك %.0f ميجا رام، أكتر من حد خطتك (%d ميجا). "
+                        "إذا امتلأ السيرفر فقد يتوقف البوت، فأغلق الملفات التي "
+                        "لا تحتاج إليها أو خفف شغل البوت."
                         % (m["name"], mb, limit))
                 except Exception as e:
                     print("[mem] warn failed: %r" % (e,), flush=True)
@@ -628,7 +628,7 @@ async def post_init(app: Application):
             print("[boot] owner was blocked, unbanned", flush=True)
             try:
                 await app.bot.send_message(
-                    own, "اتفك الحظر عن حسابك تلقائياً: المالك مش بيتحظر أبداً.")
+                    own, "رُفع الحظر عن حسابك تلقائياً: المالك لا يُحظر أبدًا.")
             except Exception:
                 pass
     runner.auto_restart = db.state["settings"].get("auto_restart", True)
@@ -701,10 +701,10 @@ async def post_init(app: Application):
                         db.mark()
                         try:
                             await app.bot.send_message(
-                                int(k), "انتهى اشتراك استضافة المواقع بتاعك.\n"
-                                        "المواقع اللي رفعتها لسه شغالة، لكن الحد "
-                                        "بقى موقع واحد وحجم 3 ميجا، ورفع موقع جديد "
-                                        "محتاج اشتراك. تقدر تجدد من كلمة pro.")
+                                int(k), "انتهى اشتراك استضافة المواقع الخاص بك.\n"
+                                        "المواقع التي رفعتها ما زالت تعمل، لكن الحد "
+                                        "أصبح موقع واحد وحجم 3 ميجا، ورفع موقع جديد "
+                                        "يحتاج إلى اشتراك. تقدر تجدد من كلمة pro.")
                         except Exception:
                             pass
                     elif (su < 10 ** 10 - 1 and not u.get("site_warned")
@@ -714,8 +714,8 @@ async def post_init(app: Application):
                         hrs = max(1, int((su - now) // 3600))
                         try:
                             await app.bot.send_message(
-                                int(k), "تنبيه: فاضل %d ساعة على انتهاء اشتراك "
-                                        "استضافة المواقع بتاعك." % hrs)
+                                int(k), "تنبيه: متبقٍ %d ساعة على انتهاء اشتراك "
+                                        "استضافة المواقع الخاص بك." % hrs)
                         except Exception:
                             pass
                 if u and u.get("plan") == "pro" and u.get("pro_until"):
@@ -736,8 +736,8 @@ async def post_init(app: Application):
                         db.mark()
                         try:
                             await app.bot.send_message(
-                                int(k), "انتهى اشتراك Pro بتاعك ورجعت للخطة المجانية.\n"
-                                        "البوتات اللي كانت شغالة اتوقفت تلقائيًا.\n"
+                                int(k), "انتهى اشتراك Pro الخاص بك ورجعت للخطة المجانية.\n"
+                                        "البوتات التي كانت تعمل اتوقفت تلقائيًا.\n"
                                         "تقدر تجدّد في أي وقت من كلمة pro.")
                         except Exception:
                             pass
@@ -749,9 +749,9 @@ async def post_init(app: Application):
                         hrs = max(1, int((until - now) // 3600))
                         try:
                             await app.bot.send_message(
-                                int(k), "تنبيه: فاضل %d ساعة على انتهاء اشتراك Pro بتاعك.\n"
-                                        "لما ينتهي، البوتات بتاعتك هتتوقف تلقائيًا.\n"
-                                        "جدد قبل الميعاد عشان تفضل شغالة." % hrs)
+                                int(k), "تنبيه: متبقٍ %d ساعة على انتهاء اشتراك Pro الخاص بك.\n"
+                                        "لما ينتهي، البوتات الخاصة بك هتتوقف تلقائيًا.\n"
+                                        "جدد قبل الموعد لكي تبقى تعمل." % hrs)
                         except Exception:
                             pass
     asyncio.ensure_future(save_loop())
@@ -781,7 +781,7 @@ async def post_init(app: Application):
         if owner:
             try:
                 await app.bot.send_message(owner, "البوت اشتغل / اتعمله ريستارت. "
-                                           "الملفات اللي كانت شغالة رجعت تشتغل.")
+                                           "الملفات التي كانت تعمل رجعت تشتغل.")
             except Exception:
                 pass
     asyncio.ensure_future(resume())
