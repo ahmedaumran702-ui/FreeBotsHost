@@ -19,6 +19,7 @@ CODE_TTL = 600            # 10 minutes
 CODE_TRIES = 5
 SESSION_TTL = 30 * 86400  # 30 days
 COOKIE = "uh_sess"
+NONCE_COOKIE = "uh_nonce"
 
 PENDING = {}              # nonce -> {code, exp, tries, uid, chat_id}
 
@@ -52,6 +53,18 @@ def attach_code(nonce, uid, chat_id):
     return code
 
 
+def norm_code(code):
+    """Digits only, Arabic-Indic and Persian digits folded to 0-9."""
+    s = str(code or "").strip()
+    table = {}
+    for i, ch in enumerate("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"):
+        table[ord(ch)] = str(i)
+    for i, ch in enumerate("\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9"):
+        table[ord(ch)] = str(i)
+    s = s.translate(table)
+    return "".join(ch for ch in s if ch.isdigit())
+
+
 def _sessions(db):
     return db.state.setdefault("sessions", {})
 
@@ -69,7 +82,7 @@ def verify(db, nonce, code):
     if rec["tries"] > CODE_TRIES:
         PENDING.pop(nonce, None)
         return None, None, "محاولات كثيرة. اطلب كودًا جديدًا."
-    if str(code).strip() != rec["code"]:
+    if norm_code(code) != rec["code"]:
         return None, None, "الكود غير صحيح."
     uid = rec["uid"]
     PENDING.pop(nonce, None)
@@ -114,20 +127,25 @@ def add_routes(app, db, login_bot, site_dir=None):
 
     async def start(request):
         nonce = new_nonce()
-        return web.json_response(
+        resp = web.json_response(
             {"nonce": nonce,
              "link": "https://t.me/%s?start=%s" % (login_bot, nonce)})
+        resp.set_cookie(NONCE_COOKIE, nonce, max_age=CODE_TTL, httponly=True,
+                        samesite="Lax", secure=True, path="/")
+        return resp
 
     async def verify_view(request):
         try:
             body = await request.json()
         except Exception:
             body = {}
-        token, uid, err = verify(db, (body.get("nonce") or "").strip(),
-                                 body.get("code") or "")
+        nonce = (body.get("nonce") or "").strip() or \
+            (request.cookies.get(NONCE_COOKIE) or "")
+        token, uid, err = verify(db, nonce, body.get("code") or "")
         if err:
             return web.json_response({"ok": False, "error": err}, status=400)
         resp = web.json_response({"ok": True})
+        resp.del_cookie(NONCE_COOKIE, path="/")
         resp.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True,
                         samesite="Lax", secure=True, path="/")
         return resp
