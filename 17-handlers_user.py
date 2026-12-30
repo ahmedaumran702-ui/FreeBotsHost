@@ -386,6 +386,7 @@ async def _gh_import(update, ctx, db, uid, u, url):
     if not parts:
         return False
     owner, repo, rest = parts
+    runner = _runner(ctx)
     msg = await update.message.reply_text("بجلب الملف من GitHub...")
     max_files, max_size = db.limits_for(uid, u)
     try:
@@ -486,6 +487,7 @@ async def _gh_import(update, ctx, db, uid, u, url):
 
 
 async def _gh_store(update, ctx, db, uid, u, msg, base, data, url, max_files):
+    runner = _runner(ctx)
     lang = util.lang_of(base)
     if not lang:
         await msg.edit_text("الملف من GitHub ليس بايثون ولا PHP.")
@@ -539,6 +541,7 @@ async def _gh_store(update, ctx, db, uid, u, msg, base, data, url, max_files):
 async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
     """A ZIP from the user: unpack, scan every member, host the bot inside."""
     import zipfile
+    runner = _runner(ctx)
     msg = await update.message.reply_text("بفحص محتويات ملف ZIP...")
     dest = os.path.join(util.user_dir(uid), "." + fname + ".zip")
     try:
