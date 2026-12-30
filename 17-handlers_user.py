@@ -224,8 +224,11 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     fname = os.path.basename(doc.file_name or "")
     ua = ctx.user_data.pop("user_await", None)
     low = fname.lower()
-    if (ua and ua[0] == "site") or low.endswith((".zip", ".html", ".htm")):
+    if (ua and ua[0] == "site") or low.endswith((".html", ".htm")):
         await _site_upload(update, ctx, db, uid, u, doc)
+        return
+    if low.endswith(".zip"):
+        await _bot_zip_upload(update, ctx, db, uid, u, doc, fname)
         return
     lang = util.lang_of(fname)
     if not lang:
@@ -351,6 +354,141 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "الفحص سليم والملف اتحفظ: %s%s%s\n"
         "روح على «ملفاتي» واختار الملف وشغّله بنفسك. "
         "لن يعمل تلقائيًا." % (fname, note, cost_note))
+    await send_files_list(update.message, db, runner, uid, u)
+
+
+async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
+    """A ZIP from the user: unpack, scan every member, host the bot inside."""
+    import zipfile
+    msg = await update.message.reply_text("بفحص محتويات ملف ZIP...")
+    dest = os.path.join(util.user_dir(uid), "." + fname + ".zip")
+    try:
+        tmp = await util.download_file(ctx.bot, uid, doc.file_id, fname, dest=dest)
+    except Exception as e:
+        await msg.edit_text("تحميل الملف فشل: %r" % e)
+        return
+    max_files, max_size = db.limits_for(uid, u)
+    try:
+        with zipfile.ZipFile(tmp) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            if not infos:
+                await msg.edit_text("ملف ZIP فارغ.")
+                return
+            if len(infos) > 200:
+                await msg.edit_text(
+                    "ملف ZIP فيه %d ملفًا، والحد 200." % len(infos))
+                return
+            names = [i.filename for i in infos]
+            root = [n for n in names
+                    if "/" not in n.strip("/")
+                    and n.lower().endswith(("index.html", "index.php"))]
+            if root:
+                await msg.edit_text("هذا ZIP لموقع، سأرفعه كموقع.")
+                await _site_upload(update, ctx, db, uid, u, doc)
+                return
+            total = sum(i.file_size for i in infos)
+            if total > max_size:
+                await msg.edit_text(
+                    "محتوى ZIP أكبر من المسموح (%s)." % util.fmt_size(max_size))
+                return
+            listing, main_name, main_size = [], None, 0
+            for i in infos:
+                data = b""
+                if i.file_size <= 2 * 1024 * 1024:
+                    try:
+                        data = z.read(i)
+                    except (RuntimeError, zipfile.BadZipFile):
+                        data = b""
+                verdict, reason = (scanner.scan_bytes(data, i.filename)
+                                   if data else ("", ""))
+                if verdict:
+                    await ban_and_report(ctx.bot, db, runner, uid, u, tmp,
+                                         i.filename, reason,
+                                         ban=(verdict == "ban"))
+                    await msg.edit_text(
+                        "ملف ZIP مرفوض: الملف %s يحتوي على %s. لم يُحفظ شيء."
+                        % (i.filename, reason))
+                    return
+                listing.append("• %s (%s)" % (i.filename,
+                                              util.fmt_size(i.file_size)))
+                if (i.filename.lower().endswith((".py", ".php"))
+                        and i.file_size > main_size):
+                    main_name, main_size = i.filename, i.file_size
+            if not main_name:
+                await msg.edit_text(
+                    "لا يوجد ملف بايثون (.py) أو PHP (.php) داخل ZIP.\n"
+                    "المحتوى: " + ("\n".join(listing[:20]) or "—"))
+                return
+            code = z.read(main_name)
+    except zipfile.BadZipFile:
+        await msg.edit_text("الملف ليس ZIP صالحًا.")
+        return
+    except Exception as e:
+        await msg.edit_text("فك ZIP فشل: %r" % e)
+        return
+
+    base = os.path.basename(main_name)
+    lang = util.lang_of(base)
+    if not lang:
+        await msg.edit_text("ملف البوت داخل ZIP ليس بايثون ولا PHP.")
+        return
+    if db.pro_active(u) and u.get("pro_lang") and lang != u["pro_lang"]:
+        await msg.edit_text(
+            "اشتراكك Pro للـ %s فقط. للغة الأخرى تواصل مع المطور."
+            % config.LANG_LABEL.get(u["pro_lang"], ""))
+        return
+    have = [f["name"] for f in u["files"]]
+    if base not in have and len(u["files"]) >= max_files:
+        await msg.edit_text("وصلت للحد الأقصى (%d ملف)." % max_files)
+        return
+    free_upload = db.is_owner(uid) or db.pro_active(u)
+    if not free_upload and u.get("points", 0) < UPLOAD_COST:
+        await msg.edit_text(
+            "رصيدك غير كافٍ: الرفع يكلّف %d نقطة ومعك %d."
+            % (UPLOAD_COST, u.get("points", 0)))
+        return
+    path = os.path.join(util.user_dir(uid), base)
+    with open(path, "wb") as fh:
+        fh.write(code)
+    os.chmod(path, 0o644)
+    ok, out = await _syntax_check(path, lang)
+    if not ok:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        await msg.edit_text("خطأ في الملف %s:\n<code>%s</code>"
+                            % (base, out[-1500:]), parse_mode="HTML")
+        return
+    meta = {"name": base, "file_id": doc.file_id, "zip_member": main_name,
+            "lang": lang, "size": main_size, "added": int(time.time()),
+            "running": False, "token": None, "review": "approved",
+            "paid_points": 0}
+    note = ""
+    if base in have:
+        old = u["files"][have.index(base)]
+        meta["token"] = runner.extract_token(path) or old.get("token")
+        meta["added"] = old.get("added", meta["added"])
+        if runner.is_running(uid, base):
+            await runner.stop(uid, base)
+            note = "\nالنسخة القديمة كانت تعمل وأُوقفت. شغّل الملف مرة أخرى."
+        u["files"][have.index(base)] = meta
+    else:
+        u["files"].append(meta)
+    if db.is_owner(uid) or db.pro_active(u):
+        cost_note = "\nلا يوجد خصم نقاط."
+    else:
+        u["points"] = u.get("points", 0) - UPLOAD_COST
+        cost_note = "\nخُصم %d نقطة، رصيدك الآن: %d" % (UPLOAD_COST,
+                                                         u["points"])
+    db.mark()
+    print("[scan] zip accept uid=%s file=%s member=%s lang=%s"
+          % (uid, base, main_name, lang), flush=True)
+    await msg.edit_text(
+        "فُك ملف ZIP وفحصت %d ملفًا، والملف المستضاف: %s (%s)%s%s\n"
+        "شغّله بنفسك من «ملفاتي». لن يعمل تلقائيًا."
+        % (len(infos), base, util.fmt_size(main_size), note, cost_note),
+        parse_mode="HTML")
     await send_files_list(update.message, db, runner, uid, u)
 
 
