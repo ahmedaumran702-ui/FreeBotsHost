@@ -22,6 +22,22 @@ from handlers_owner import ban_and_report, new_user_card, referral_reward
 from db import (DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST,
                 INVITE_REWARD, SITE_COST)
 
+PRO_PAGE = (
+    "خطة Pro في UltraHost\n\n"
+    "الخطة المجانية الحالية: 3 ملفات بحجم 1 ميجا للملف، وموقع واحد بحجم 3 ميجا، "
+    "و30 رسالة ذكاء اصطناعي يوميًا.\n\n"
+    "ما تحصل عليه مع Pro:\n"
+    "• البوتات: عدد بلا حدود بدل 3 ملفات.\n"
+    "• حجم الملف: حتى 20 ميجا بدل 1 ميجا.\n"
+    "• ذاكرة تشغيل أكبر للبوت: 300 ميجا بدل 120 ميجا.\n"
+    "• الذكاء الاصطناعي: 100 رسالة يوميًا بدل 30.\n"
+    "• استضافة المواقع: 5 مواقع بحجم 20 ميجا للموقع بدل موقع واحد بحجم 3 ميجا، مع دعم PHP.\n"
+    "• مدة مستقلة لكل اشتراك، وتنبيه قبل الانتهاء.\n"
+    "• تفعيل فوري من الإدارة مع إشعار لك عند التفعيل.\n\n"
+    "الاشتراكان منفصلان: Pro للبوتات، وPro لاستضافة المواقع. "
+    "التفعيل يتم من المطور في دقائق."
+)
+
 TOKEN_RE = r"^\d{5,}:[A-Za-z0-9_-]{30,}$"
 TOKEN_IN_FILE_RE = r"\d{5,}:[A-Za-z0-9_-]{30,}"
 
@@ -923,18 +939,17 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _gift(update, db, u)
     elif word == util.BTN_PRO:
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("اشتراك بوتات (بايثون / PHP)",
-                                  callback_data="pro:bots")],
-            [InlineKeyboardButton("اشتراك استضافة مواقع",
-                                  callback_data="pro:site")]])
+            [InlineKeyboardButton("Pro للبوتات — بايثون",
+                                  callback_data="pro:lang:python"),
+             InlineKeyboardButton("Pro للبوتات — PHP",
+                                  callback_data="pro:lang:php")],
+            [InlineKeyboardButton("Pro لاستضافة المواقع",
+                                  callback_data="pro:site")],
+            [InlineKeyboardButton("تواصل مع المطور",
+                                  url="https://t.me/AhmedWaelOmran01")]])
         await update.message.reply_text("الاشتراكات",
                                         reply_markup=util.section_kb())
-        await update.message.reply_text(
-            "عندنا اشتراكين منفصلين، كل واحد بمدة وتاريخ انتهاء تلقائيًا:\n"
-            "1) اشتراك بوتات: ملفات بلا حدود وحجم حتى 20 ميجا.\n"
-            "2) اشتراك استضافة مواقع: 5 مواقع وحجم الموقع حتى 20 ميجا.\n\n"
-            "اختر الذي يناسبك:",
-            reply_markup=kb)
+        await update.message.reply_text(PRO_PAGE, reply_markup=kb)
     elif not db.is_admin(uid):
         await update.message.reply_text(
             "لم أفهم الطلب.\nأرسل كلمة من هذه الكلمات:\n"
