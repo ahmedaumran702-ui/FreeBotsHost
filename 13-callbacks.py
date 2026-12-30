@@ -904,10 +904,22 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             elif act == "srevoke" and tu:
                 tu["site_plan"], tu["site_until"] = "free", 0
                 db.mark()
+                try:
+                    await ctx.bot.send_message(
+                        t_uid, "انتهى اشتراك Pro لاستضافة المواقع ورجعت للخطة المجانية: "
+                               "موقع واحد بحجم 3 ميجا. المواقع المرفوعة ما زالت تعمل.")
+                except Exception:
+                    pass
                 await show_card()
             elif act == "revoke" and tu:
                 tu["plan"], tu["pro_until"], tu["pro_lang"] = "free", 0, None
                 db.mark()
+                try:
+                    await ctx.bot.send_message(
+                        t_uid, "انتهى اشتراك Pro للبوتات ورجعت للخطة المجانية: "
+                               "3 ملفات بحجم 1 ميجا، و30 رسالة ذكاء اصطناعي يوميًا.")
+                except Exception:
+                    pass
                 await show_card()
             elif act in ("block", "unblock") and tu:
                 tu["blocked"] = (act == "block")
