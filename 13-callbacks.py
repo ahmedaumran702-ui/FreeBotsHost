@@ -156,101 +156,8 @@ async def _show_file(q, db, runner, uid, u, idx):
         return None
     await _edit(q, _file_text(db, runner, uid, meta),
                 util.file_kb(idx, runner.is_running(uid, meta["name"]),
-                             manual_users=meta.get("users_manual") is not None,
-                             review=(meta.get("review") or "approved")))
+                             manual_users=meta.get("users_manual") is not None))
     return meta
-
-
-async def _review_action(q, ctx, db, runner, data):
-    """Owner pressed accept or reject on an uploaded bot or site."""
-    parts = data.split(":")
-    if len(parts) != 5:
-        return
-    _, act, tuid_s, kind, idx_s = parts
-    try:
-        tuid = int(tuid_s)
-    except ValueError:
-        return
-    u = db.user(tuid)
-    if not u:
-        await q.message.reply_text("المستخدم ده مش موجود دلوقتي.")
-        return
-    if kind == "f":
-        try:
-            meta = u["files"][int(idx_s)]
-        except (ValueError, IndexError):
-            await q.message.reply_text("الملف ده اتغير أو اتمسح.")
-            return
-        name = meta["name"]
-        if act == "ok":
-            meta["review"] = "approved"
-            db.mark()
-            await q.message.reply_text("اتقبل: %s" % name)
-            try:
-                await ctx.bot.send_message(
-                    tuid, "تمت الموافقة على ملفك: %s\nشغّله بكلمة files." % name)
-            except Exception:
-                pass
-            return
-        meta["review"] = "rejected"
-        refund = int(meta.pop("paid_points", 0) or 0)
-        if refund:
-            u["points"] = u.get("points", 0) + refund
-        db.mark()
-        await q.message.reply_text("اترفض: %s" % name)
-        try:
-            await ctx.bot.send_message(
-                tuid, "الملف اترفض: %s\nلو محتاج تعرف السبب كلّم صاحب البوت." % name)
-        except Exception:
-            pass
-        return
-
-    site = None
-    for s2 in u.get("sites", []):
-        if str(s2.get("id")) == str(idx_s):
-            site = s2
-            break
-    if not site:
-        await q.message.reply_text("الموقع ده مش موجود.")
-        return
-    if act == "ok":
-        site["review"] = "approved"
-        db.mark()
-        if site.get("kind") == "static":
-            if not cf.enabled():
-                await q.message.reply_text("Cloudflare مش متظبط، الموقع مش هيتنشر.")
-                return
-            await q.message.reply_text("بطلع الموقع على الشبكة...")
-            try:
-                project = cf.project_name(tuid, site["id"], site.get("slug"))
-                url, n = await cf.deploy(
-                    sites.user_site_dir(tuid, site["id"]), project)
-                site["url"] = url
-                site["cf_project"] = project
-                site["files"] = n
-                db.mark()
-            except Exception as e:
-                await q.message.reply_text("الرفع فشل: %s" % str(e)[:120])
-                return
-        link = sites.public_url(tuid, site)
-        try:
-            await ctx.bot.send_message(
-                tuid, "تمت الموافقة على موقعك.\nالرابط:\n%s" % link)
-        except Exception:
-            pass
-        await q.message.reply_text("اتقبل: %s\n%s" % (site.get("slug") or site["id"], link))
-        return
-    sites.remove_site(u, tuid, site["id"])
-    refund = int(site.get("paid_points", 0) or 0)
-    if refund:
-        u["points"] = u.get("points", 0) + refund
-    db.mark()
-    await q.message.reply_text("اترفض واتمسح: %s" % (site.get("slug") or site["id"]))
-    try:
-        await ctx.bot.send_message(
-            tuid, "موقعك اترفض. لو محتاج تعرف السبب كلّم صاحب البوت.")
-    except Exception:
-        pass
 
 
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -261,10 +168,6 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     data = q.data or ""
     await q.answer()
     u = db.user(uid)
-
-    if data.startswith("rv:") and db.is_admin(uid):
-        await _review_action(q, ctx, db, runner, data)
-        return
 
     if data == "sub:check":
         missing = await util.missing_channels(ctx.bot, db, uid)
@@ -316,13 +219,6 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             meta = u["files"][idx]
         except (ValueError, IndexError):
             await _show_files(q, db, runner, uid, u)
-            return
-        rv = meta.get("review") or "approved"
-        if rv != "approved" and not db.is_owner(uid):
-            await q.message.reply_text(
-                "ملفك لسه في المراجعة، استنى الموافقة وبعدها شغّله."
-                if rv == "pending" else
-                "الملف ده اترفض، مش هينفع يشتغل. كلّم صاحب البوت.")
             return
         if act == "open":
             await _show_file(q, db, runner, uid, u, idx)
