@@ -330,8 +330,10 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db.mark()
     print("[scan] accept uid=%s file=%s lang=%s size=%s"
           % (uid, fname, lang, doc.file_size or 0), flush=True)
-    await msg.edit_text("الملف سليم واترفع: %s%s%s\nمش هيشتغل لوحده - شغّله بكلمة files."
-                        % (fname, note, cost_note))
+    await msg.edit_text(
+        "الفحص سليم والملف اتحفظ: %s%s%s\n"
+        "روح على «ملفاتي» واختار الملف وشغّله بنفسك. "
+        "مش هيشتغل لوحده." % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
 
 
