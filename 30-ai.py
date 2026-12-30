@@ -28,7 +28,10 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 BASE_SYSTEM = ("أنت مساعد برمجي داخل بوت استضافة تليجرام. "
                "أجب بالعربية الفصحى البسيطة، والكود بالإنجليزية. "
                "إذا طُلب منك كود، فأعد الملف كاملًا داخل ``` في كتلة واحدة، "
-               "دون أي شرح داخل الكتلة.")
+               "دون أي شرح داخل الكتلة. "
+               "لا تقل أبدًا إنك لا تستطيع إرسال ملفات أو مرفقات: أنت لا ترسل "
+               "شيئًا بنفسك، البوت هو الذي يلفّ الكود في ملف ZIP ويرسله. "
+               "مهمتك أن تعيد الكود كاملًا في ردك، وهذا كل المطلوب.")
 
 SYSTEM = BASE_SYSTEM
 
@@ -296,10 +299,11 @@ AGENTS = {
     },
     "bot": {
         "label": "كتابة بوت",
+        "long": True,
         "system": BASE_SYSTEM + " مهمتك كتابة بوت تليجرام كامل ويعمل: ملف "
                                 "واحد، متوافق مع python-telegram-bot 21، "
                                 "ودون أي مكتبة محتاجة مفتاح أو فلوس.",
-        "max_tokens": config.AI_MAX_TOKENS,
+        "max_tokens": config.AI_MAX_TOKENS * 4,
         "chain": _chain((N, "openai/gpt-5-mini"),
                         (N, "deepseek/deepseek-chat"),
                         (N, "qwen/qwen-coder-32b"),
@@ -330,6 +334,35 @@ BOT_WORDS = ("اكتب بوت", "اكتب لي بوت", "بوت جديد", "اع
 EXPLAIN_WORDS = ("اشرح", "اشرحلي", "شرح", "إيه معنى", "ايه معنى", "يعني إيه",
                  "explain", "فهمني")
 SUMMARY_WORDS = ("لخص", "تلخيص", "ملخص", "summary", "summarize")
+
+
+REFUSALS = ("لا يمكنني إرسال", "لا أستطيع إرسال", "لا يمكنني إرسال ملف",
+            "لا أستطيع إرسال ملف", "cannot send files", "can't send files",
+            "لا يمكنني تقديم ملفات", "لا أستطيع إنشاء ملفات")
+
+
+def looks_refusal(text):
+    """True when the model answered with 'I cannot send files' instead of code."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    for phrase in REFUSALS:
+        if phrase in t:
+            return True
+    return False
+
+
+PLACEHOLDERS = ("هنا يتم", "يتم إكمال", "بقية الأحاديث", "وهكذا حتى",
+                "أكمل بقية", "تكملة", "...", "…", "[...]")
+
+
+def looks_placeholder(text):
+    """True when the model left a gap instead of the real content."""
+    t = (text or "")
+    for phrase in PLACEHOLDERS:
+        if phrase in t:
+            return True
+    return False
 
 
 def pick_agent(text):
