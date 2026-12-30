@@ -7,11 +7,14 @@ import time
 from aiohttp import web
 from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton,
                       InlineKeyboardMarkup, Update)
-from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
-                          ContextTypes, MessageHandler, filters)
+from telegram.ext import (Application, ApplicationHandlerStop,
+                          CallbackQueryHandler, CommandHandler, ContextTypes,
+                          MessageHandler, TypeHandler, filters)
 
+import auth
 import callbacks
 import cleanup
+import loginbot
 import name as botname
 import sites
 import config
@@ -616,6 +619,17 @@ async def post_init(app: Application):
         asyncio.create_task(_cf_selftest(app))
     db.set_bot(app.bot)
     await db.load()
+    try:
+        login_app = loginbot.build(db)
+        if login_app is not None:
+            await login_app.initialize()
+            await login_app.start()
+            await login_app.updater.start_polling(drop_pending_updates=False)
+            app.bot_data["login_app"] = login_app
+            print("[login] login bot polling as @%s"
+                  % config.LOGIN_BOT_USERNAME, flush=True)
+    except Exception as e:
+        print("[login] login bot failed to start: %r" % e, flush=True)
     if cleanup.PHASE:
         asyncio.create_task(cleanup.run(app))
     asyncio.create_task(botname.loop(app))
@@ -644,7 +658,7 @@ async def post_init(app: Application):
         print("[bot] set description failed: %r" % e, flush=True)
 
     webapp = web.Application()
-    webapp.router.add_get("/", _health)
+    auth.add_routes(webapp, db, config.LOGIN_BOT_USERNAME)
     webapp.router.add_get("/health", _health)
     webapp.router.add_get("/build", _build)
     webapp.router.add_post("/wh/{uid}/{fname}/{secret}", _wh_proxy)
@@ -840,6 +854,36 @@ class _LogApp(Application):
                   flush=True)
 
 
+async def _login_gate(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Every user must be logged in on the site before the bot serves them."""
+    if not config.LOGIN_REQUIRED:
+        return
+    u = update.effective_user
+    if u is None:
+        return
+    db: DB = ctx.bot_data["db"]
+    try:
+        if db.is_owner(u.id) or db.is_admin(u.id):
+            return
+        if auth.logged_in(db, u.id):
+            return
+    except Exception:
+        return
+    text = ("سجّل الدخول من موقع UltraHost أولًا:\n%s\n\n"
+            "اضغط «تسجيل الدخول بتليجرام»، وافتح بوت الدخول، ثم اكتب الكود "
+            "في الموقع. بعدها ارجع هنا وسيعمل البوت عادي." % config.SITE_URL)
+    try:
+        if update.callback_query:
+            await update.callback_query.answer()
+            if update.callback_query.message:
+                await update.callback_query.message.reply_text(text)
+        elif update.effective_message:
+            await update.effective_message.reply_text(text)
+    except Exception:
+        pass
+    raise ApplicationHandlerStop
+
+
 def main():
     import threading
     if os.environ.get("DIAG") == "1":
@@ -878,6 +922,7 @@ def main():
     app.bot_data["db"] = db
     app.bot_data["runner"] = Runner(notify)
 
+    app.add_handler(TypeHandler(Update, _login_gate), group=-1)
     app.add_handler(CommandHandler("start", handlers_user.cmd_start))
     app.add_handler(CommandHandler("claim", cmd_claim))
     app.add_handler(CommandHandler("about", handlers_user.cmd_about))
