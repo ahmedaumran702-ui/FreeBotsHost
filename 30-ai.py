@@ -288,10 +288,10 @@ AGENTS = {
         "system": BASE_SYSTEM + " مهمتك التصليح: ترجّع الملف كامل سليم بعد "
                                 "التعديل، مش جزء ناقص، وجوه بلوك واحد.",
         "max_tokens": config.AI_MAX_TOKENS,
-        "chain": _chain((N, "qwen/qwen-coder-32b"),
-                        (N, "deepseek/deepseek-chat"),
+        "chain": _chain((N, "deepseek/deepseek-chat"),
                         (N, "openai/gpt-5-mini"),
                         (N, "google/gemini-2.5-flash-lite"),
+                        (N, "qwen/qwen-coder-32b"),
                         (P, "openai"),
                         (N, "qwen/qwen3-32b"),
                         (G, config.AI_MODEL_GEMINI),
