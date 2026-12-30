@@ -34,7 +34,7 @@ async def _grant(bot, db, uid, lang, days):
     label = "دائم" if days == 0 else dict(DAYS).get(days, "%d يوم" % days)
     try:
         await bot.send_message(
-            uid, "مبروك! اتفعّل اشتراكك Pro %s لمدة %s.\nدلوقتي تقدر ترفع ملفات غير محدودة "
+            uid, "مبروك! اتفعّل اشتراكك Pro %s لمدة %s.\nالآن تقدر ترفع ملفات غير محدودة "
             "وحجم حتى 20 ميجا." % (config.LANG_LABEL.get(lang, lang), label))
     except Exception:
         pass
@@ -54,7 +54,7 @@ async def _grant_site(bot, db, uid, days):
     try:
         await bot.send_message(
             uid, "مبروك! اتفعّل اشتراك استضافة المواقع لمدة %s.\n"
-                 "دلوقتي تقدر ترفع 5 مواقع، وحجم الموقع حتى 20 ميجا." % label)
+                 "الآن تقدر ترفع 5 مواقع، وحجم الموقع حتى 20 ميجا." % label)
     except Exception:
         pass
     return True
@@ -71,7 +71,7 @@ async def _do_replace(q, ctx, db, runner, uid, u):
     pend = ctx.user_data.pop("replace", None)
     if not pend:
         await q.message.reply_text(
-            "مفيش ملف مستني استبدال. ارفع الملف تاني.")
+            "لا يوجد ملف مستني استبدال. ارفع الملف مرة أخرى.")
         return
     idx = pend.get("idx")
     if idx is None or idx >= len(u.get("files", [])) \
@@ -81,7 +81,7 @@ async def _do_replace(q, ctx, db, runner, uid, u):
         except OSError:
             pass
         await q.message.reply_text(
-            "الملف اتغير من مكانه. ارفعه تاني عشان نستبدله.")
+            "الملف تغيَّر من مكانه. ارفعه مرة أخرى لكي نستبدله.")
         return
     meta = u["files"][idx]
     name = meta["name"]
@@ -105,22 +105,22 @@ async def _do_replace(q, ctx, db, runner, uid, u):
     cost = ""
     if not (db.is_owner(uid) or db.pro_active(u)):
         u["points"] = u.get("points", 0) - UPLOAD_COST
-        cost = "\nاتخصم %d نقطة، رصيدك دلوقتي: %d" % (UPLOAD_COST, u["points"])
+        cost = "\nاتخصم %d نقطة، رصيدك الآن: %d" % (UPLOAD_COST, u["points"])
     db.mark()
     await q.message.reply_text(
-        "تم استبدال %s بالنسخة الجديدة، ونفس الإعدادات فضلت زي ما هي.%s%s"
-        % (name, "\nالنسخة القديمة كانت شغالة واتوقفت، شغّلها تاني."
+        "تم استبدال %s بالنسخة الجديدة، ونفس الإعدادات فضلت كما هي.%s%s"
+        % (name, "\nالنسخة القديمة كانت تعمل واتوقفت، شغّلها مرة أخرى."
            if was_running else "", cost))
     await _show_files(q, db, runner, uid, u)
 
 
 async def _show_files(q, db, runner, uid, u):
     if not u["files"]:
-        await _edit(q, "مفيش ملفات. ارفع ملف بكلمة upload.")
+        await _edit(q, "لا يوجد ملفات. ارفع ملف بكلمة upload.")
         return
     max_files, _ = db.limits(u)
     await _edit(q,
-                "ملفاتك (%d/%s) - دوس على أي ملف للتحكم فيه:"
+                "ملفاتك (%d/%s) - اضغط على أي ملف للتحكم به:"
                 % (len(u["files"]), "∞" if db.pro_active(u) else str(max_files)),
                 util.files_kb(u, runner, uid))
 
@@ -129,12 +129,12 @@ def _file_text(db, runner, uid, meta):
     running = runner.is_running(uid, meta["name"])
     txt = "الملف: %s\nالنوع: %s\nالحجم: %.1f كيلوبايت\nالحالة: %s" % (
         meta["name"], config.LANG_LABEL.get(meta["lang"], meta["lang"]),
-        (meta.get("size") or 0) / 1024, "شغال" if running else "متوقف")
+        (meta.get("size") or 0) / 1024, "يعمل" if running else "متوقف")
     if running:
         up = runner.uptime(uid, meta["name"])
         txt += " (منذ %d دقيقة)" % max(1, up // 60)
         txt += "\nالرام: %.1f ميجا" % runner.proc_mem_mb(uid, meta["name"])
-    txt += "\nالتوكن: %s" % ("مسجل" if meta.get("token") else "مش مسجل")
+    txt += "\nالتوكن: %s" % ("مسجل" if meta.get("token") else "غير مسجَّل")
     env = meta.get("env") or {}
     if env:
         txt += "\nمتغيرات البيئة: %d" % len(env)
@@ -167,12 +167,12 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
     import handlers_user as hu
 
     if not ai.enabled():
-        await q.message.reply_text("الذكاء الاصطناعي مش متاح دلوقتي.")
+        await q.message.reply_text("الذكاء الاصطناعي غير متاح الآن.")
         return
     ok, used, limit = ai.quota(db, uid, u)
     if not ok:
         await q.message.reply_text(
-            "خلصت رسايل الذكاء النهاردة (%d رسالة). ارجع بكرة." % limit)
+            "خلصت رسايل الذكاء اليوم (%d رسالة). ارجع غدًا." % limit)
         return
     name = meta["name"]
     path = os.path.join(util.user_dir(uid), name)
@@ -182,7 +182,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         except Exception:
             pass
     if not os.path.isfile(path):
-        await q.message.reply_text("مش لاقي الملف على السيرفر، ارفعه تاني.")
+        await q.message.reply_text("لا أجد الملف على السيرفر، ارفعه مرة أخرى.")
         return
     try:
         size = os.path.getsize(path)
@@ -190,7 +190,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         size = 0
     if size > config.AI_MAX_FILE:
         await q.message.reply_text(
-            "الملف أكبر من اللي الذكاء يقدر يقراه (%d كيلو)."
+            "الملف أكبر من التي الذكاء يقدر يقراه (%d كيلو)."
             % (config.AI_MAX_FILE // 1024))
         return
     try:
@@ -203,14 +203,14 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
     await q.message.reply_text("ببعت الملف للذكاء..." if act == "aicheck"
                                else "بصلّح الملف بالذكاء...")
     if act == "aicheck":
-        prompt = ("راجع كود البوت ده وقولي المشاكل أو الأخطاء في نقاط قصيرة جدًا، "
-                  "من غير ما ترجع كود.\n\n```\n" + code[:60000] + "\n```")
+        prompt = ("راجع كود هذا البوت وأخبرني المشاكل أو الأخطاء في نقاط قصيرة جدًا، "
+                  "دون ما ترجع كود.\n\n```\n" + code[:60000] + "\n```")
         try:
             out = await ai.ask([{"role": "user", "content": prompt}],
                                agent="explain", max_tokens=800, db=db)
         except Exception as e:
             print("[ai] check failed: %r" % e, flush=True)
-            await q.message.reply_text("الذكاء مش متاح دلوقتي، جرب تاني.")
+            await q.message.reply_text("الذكاء غير متاح الآن، حاول مرة أخرى.")
             return
         ai.consume(db, uid, u)
         db.mark()
@@ -218,20 +218,20 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
             await q.message.reply_text(part)
         return
 
-    prompt = ("صلّح الأخطاء في كود البوت ده، ورجّع الملف كامل جاهز للتشغيل "
-              "جوه ```...``` من غير أي شرح.\n\n```\n" + code[:60000] + "\n```")
+    prompt = ("صلّح الأخطاء في كود هذا البوت، ورجّع الملف كامل جاهز للتشغيل "
+              "داخل ```...``` دون أي شرح.\n\n```\n" + code[:60000] + "\n```")
     try:
         out = await ai.ask([{"role": "user", "content": prompt}],
                            agent="fix", max_tokens=config.AI_MAX_TOKENS, db=db)
     except Exception as e:
         print("[ai] fix failed: %r" % e, flush=True)
-        await q.message.reply_text("الذكاء مش متاح دلوقتي، جرب تاني.")
+        await q.message.reply_text("الذكاء غير متاح الآن، حاول مرة أخرى.")
         return
     ai.consume(db, uid, u)
     db.mark()
     fixed = ai.code_block(out)
     if not fixed:
-        await q.message.reply_text("الذكاء مرجّعش كود. جرب تاني.")
+        await q.message.reply_text("الذكاء مرجّعش كود. حاول مرة أخرى.")
         return
     verdict, reason = scanner.scan_text(fixed, name)
     if verdict:
@@ -251,7 +251,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         except OSError:
             pass
         await q.message.reply_text(
-            "الكود اللي رجع فيه خطأ في الصيغة، ماتحفظش:\n<code>%s</code>"
+            "الكود الذي رجع به خطأ في الصيغة، ماتحفظش:\n<code>%s</code>"
             % str(out2)[-800:], parse_mode="HTML")
         return
     base, ext = os.path.splitext(name)
@@ -268,7 +268,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         with open(final, "rb") as fh:
             sent = await ctx.bot.send_document(
                 uid, fh, filename=newname,
-                caption="النسخة المصححة: %s\nمش شغالة لوحدها." % newname)
+                caption="النسخة المصححة: %s\nلا تعمل لوحدها." % newname)
     except Exception as e:
         print("[ai] send fixed failed: %r" % e, flush=True)
     fid = sent.document.file_id if sent is not None else None
@@ -282,7 +282,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         u["files"].append(entry)
     db.mark()
     await q.message.reply_text(
-        "النسخة المصححة اتحفظت باسم: %s\nهتلاقيها في ملفاتي، وشغّلها لما تحب."
+        "النسخة المصححة اتحفظت باسم: %s\nستجدها في ملفاتي، وشغّلها لما تحب."
         % newname)
 
 
@@ -312,7 +312,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data == "sub:check":
         missing = await util.missing_channels(ctx.bot, db, uid)
         if missing:
-            await q.message.reply_text("لسه مش مشترك في الكل:", reply_markup=util.join_kb(missing))
+            await q.message.reply_text("لم يشترك بعد في كل القنوات:", reply_markup=util.join_kb(missing))
         else:
             plan = "Pro" if db.pro_active(u) else "الخطة المجانية"
             try:
@@ -332,7 +332,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             and not db.is_admin(uid)):
         await q.message.reply_text(
             db.state["settings"].get("maintenance_text")
-            or "البوت بيتحدث دلوقتي، جرب تاني بعد شوية.")
+            or "البوت قيد التحديث الآن، حاول مرة أخرى بعد قليلًا.")
         return
 
     if data.startswith("f:") and u:
@@ -348,7 +348,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 except OSError:
                     pass
             await q.message.reply_text(
-                "اتلغى الاستبدال، والنسخة القديمة زي ما هي.")
+                "اتلغى الاستبدال، والنسخة القديمة كما هي.")
             await _show_files(q, db, runner, uid, u)
             return
         if act == "back":
@@ -386,8 +386,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             token = meta.get("token") or extract_token(path)
             if not token:
                 await q.message.reply_text(
-                    "مش لاقي توكن البوت جوه الملف. سجّل التوكن الأول من زرار "
-                    "تغيير التوكن وبعدين جرب تاني.")
+                    "لا أجد توكن البوت داخل الملف. سجّل التوكن الأول من زر "
+                    "تغيير التوكن ثم حاول مرة أخرى.")
                 return
             ok, msg = await runner.start_webhook(uid, meta["name"], path, token)
             if ok:
@@ -405,7 +405,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                         fh, filename=meta["name"],
                         caption="نسخة من ملفك: %s" % meta["name"])
             else:
-                await q.message.reply_text("الملف مش موجود على السيرفر.")
+                await q.message.reply_text("الملف غير موجود على السيرفر.")
         elif act == "stop":
             ok, msg = await runner.stop(uid, meta["name"])
             meta["running"] = False
@@ -431,9 +431,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         elif act == "uset":
             ctx.user_data["user_await"] = ("uset", idx)
             await q.message.reply_text(
-                "ابعت الرقم اللي عايز يظهر في ملف %s.\n"
+                "أرسل الرقم التي تريد يظهر في ملف %s.\n"
                 "مثال: 115\n"
-                "الرقم ده هيفضل ظاهر لحد ما ترجعه للعدّ التلقائي."
+                "هذا الرقم سيبقى ظاهر إلى أن ترجعه للعدّ التلقائي."
                 % meta["name"])
         elif act == "uauto":
             meta.pop("users_manual", None)
@@ -448,7 +448,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 for k2, v2 in env.items():
                     lines.append("%s = %s" % (k2, util.mask_value(v2)))
             else:
-                lines.append("مفيش متغيرات لسه.")
+                lines.append("لا توجد متغيرات بعد.")
             lines.append("")
             lines.append("المتغيرات بتوصل للبوت كمتغيرات بيئة وقت التشغيل، "
                          "وتفضل محفوظة بعد إعادة التشغيل.")
@@ -463,11 +463,11 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         elif act == "envadd":
             ctx.user_data["user_await"] = ("env", idx)
             await q.message.reply_text(
-                "ابعت المتغير بالشكل ده في رسالة واحدة:\n"
+                "أرسل المتغير بالشكل التالي في رسالة واحدة:\n"
                 "NAME=VALUE\n\n"
                 "مثال: API_KEY=abc123\n"
-                "أول ما يتحفظ هحذف رسالتك من الشات عشان القيمة متفضلش مكشوفة، "
-                "وبعدها هتحتاج تعيد تشغيل البوت عشان يقراها.")
+                "أول ما يتحفظ هحذف رسالتك من الشات لكي القيمة متفضلش مكشوفة، "
+                "وبعدها هتحتاج تعيد تشغيل البوت لكي يقراها.")
         elif act == "envdel":
             fi2, ki2 = divmod(idx, 100)
             try:
@@ -480,15 +480,15 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     "اتمسح المتغير %s من %s. إعادة تشغيل البوت تطبّق التغيير."
                     % (key2, m2["name"]))
             except (IndexError, KeyError):
-                await q.message.reply_text("المتغير مش موجود خلاص.")
+                await q.message.reply_text("المتغير غير موجود خلاص.")
             await _show_file(q, db, runner, uid, u, fi2)
         elif act == "sched":
             sc = meta.setdefault("sched", {})
             txt = ("الجدولة لـ %s (بتوقيت مصر):\n"
                    "التشغيل: %s\nالإيقاف: %s\n\n"
-                   "لو حددت وقت الإيقاف بس، البوت بيقف في الوقت ده ويفضل واقف."
-                   % (meta["name"], sc.get("on") or "مش محدد",
-                      sc.get("off") or "مش محدد"))
+                   "إذا حددت وقت الإيقاف فقط، يتوقف البوت في هذا الوقت ويبقى متوقفًا."
+                   % (meta["name"], sc.get("on") or "غير محدد",
+                      sc.get("off") or "غير محدد"))
             rows = [[InlineKeyboardButton("حدد وقت التشغيل",
                                           callback_data="f:schedon:%d" % idx),
                      InlineKeyboardButton("حدد وقت الإيقاف",
@@ -501,7 +501,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             which = "on" if act == "schedon" else "off"
             ctx.user_data["user_await"] = ("sched", idx, which)
             await q.message.reply_text(
-                "ابعت الوقت بالشكل ده: HH:MM\n"
+                "أرسل الوقت بالشكل التالي: HH:MM\n"
                 "مثال: 07:30 أو 23:00\n"
                 "الوقت بتوقيت مصر (القاهرة).")
         elif act == "schedclr":
@@ -517,20 +517,20 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 rows.append([InlineKeyboardButton(
                     "استرجاع نسخة %s" % v2.get("d", ""),
                     callback_data="f:versr:%d" % (idx * 100 + real))])
-            rows.append([InlineKeyboardButton("خد نسخة احتياطية دلوقتي",
+            rows.append([InlineKeyboardButton("خد نسخة احتياطية الآن",
                                               callback_data="f:versnew:%d" % idx)])
             rows.append([InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)])
             txt = ("النسخ الاحتياطية لـ %s:\n" % meta["name"]
                    + ("فيها %d نسخة محفوظة في شاتك مع البوت. "
-                      "دوس على أي نسخة لاسترجاعها." % len(vs) if vs
-                      else "مفيش نسخ محفوظة لسه. البوت بياخد نسخة كل يوم لوحده، "
-                           "أو خد واحدة دلوقتي."))
+                      "اضغط على أي نسخة لاسترجاعها." % len(vs) if vs
+                      else "لا توجد نسخ محفوظة بعد. البوت يستهلك نسخة كل يوم تلقائيًا، "
+                           "أو خد واحدة الآن."))
             await _edit(q, txt, InlineKeyboardMarkup(rows))
         elif act == "versnew":
             ok = await util.backup_file(ctx.bot, db, uid, u, meta)
             await q.message.reply_text(
                 "اتاخدت نسخة احتياطية لـ %s." % meta["name"] if ok
-                else "مش قادر آخد نسخة دلوقتي. جرب تاني.")
+                else "لا أستطيع آخذ نسخة الآن. حاول مرة أخرى.")
             await _show_file(q, db, runner, uid, u, idx)
         elif act == "versr":
             fi2, vi2 = divmod(idx, 100)
@@ -538,14 +538,14 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 m2 = u["files"][fi2]
                 v2 = (m2.get("versions") or [])[vi2]
             except (IndexError, KeyError):
-                await q.message.reply_text("النسخة دي مش موجودة.")
+                await q.message.reply_text("هذه النسخة غير موجودة.")
                 return
             try:
                 await util.download_file(ctx.bot, uid, v2["fid"], m2["name"])
             except Exception as e:
                 print("[backup] restore failed: %r" % (e,), flush=True)
                 await q.message.reply_text(
-                    "مش قادر أنزّل النسخة دي. جرب نسخة تانية أو ارفع الملف تاني.")
+                    "لا أستطيع أنزّل هذه النسخة. جرّب نسخة تانية أو ارفع الملف مرة أخرى.")
                 return
             m2["token"] = m2.get("token") or extract_token(
                 os.path.join(util.user_dir(uid), m2["name"]))
@@ -559,7 +559,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text(
                 "رجّعت نسخة %s لـ %s%s."
                 % (v2.get("d", ""), m2["name"],
-                   " وشغّلته تاني" if was_running else ""))
+                   " وشغّلته مرة أخرى" if was_running else ""))
             await _show_file(q, db, runner, uid, u, fi2)
         elif act == "check":
             await util.ensure_files(ctx.bot, uid, u)
@@ -567,7 +567,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             import html as _html
             ok, out = await _syntax_check(path, meta["lang"])
             if ok:
-                await q.message.reply_text("الملف %s سليم، مفيهوش أخطاء." % meta["name"])
+                await q.message.reply_text("الملف %s سليم، لا يحتوي على أخطاء." % meta["name"])
             else:
                 await q.message.reply_text(
                     "في خطأ في %s:\n<code>%s</code>"
@@ -576,13 +576,13 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         elif act == "token":
             ctx.user_data["user_await"] = ("token", idx)
             await q.message.reply_text(
-                "ابعت التوكن الجديد للبوت ده (من BotFather، شكله: 123456:ABC...).\n"
-                "هيتسجل للملف %s وهيتبدل جواه لو لقينا توكن قديم." % meta["name"])
+                "أرسل التوكن الجديد للبوت هذا (من BotFather، شكله: 123456:ABC...).\n"
+                "سيُسجَّل للملف %s ويُستبدل داخله إذا وجدنا توكن قديم." % meta["name"])
         elif act == "del":
             kb = InlineKeyboardMarkup([[
                 InlineKeyboardButton("حذف نهائي", callback_data="f:delc:%d" % idx),
                 InlineKeyboardButton("رجوع", callback_data="f:open:%d" % idx)]])
-            await _edit(q, "متأكد إنك عايز تمسح %s؟" % meta["name"], kb)
+            await _edit(q, "متأكد إنك تريد تمسح %s؟" % meta["name"], kb)
         elif act == "delc":
             if runner.is_running(uid, meta["name"]):
                 await runner.stop(uid, meta["name"])
@@ -600,21 +600,21 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("us:"):
         act, _, uname = data[3:].partition(":")
         if not db.is_admin(uid):
-            await q.message.reply_text("البوتات المفيدة بيديرها المالك بس.")
+            await q.message.reply_text("البوتات المفيدة يديرها المالك فقط.")
             return
         s = db.state["settings"]
         bots = s.setdefault("useful_bots", [])
         if act == "add":
             ctx.user_data["user_await"] = ("useful", 0)
             await q.message.reply_text(
-                "ابعت يوزر البوت اللي عايز تضيفه، زي @MyBot أو https://t.me/MyBot.\n"
-                "أو ابعت cancel للإلغاء.")
+                "أرسل معرف البوت التي تريد تضيفه، مثل @MyBot أو https://t.me/MyBot.\n"
+                "أو أرسل cancel للإلغاء.")
             return
         if act == "del":
             keep = [b for b in bots
                     if (b.get("username") or "").lower() != uname.lower()]
             if len(keep) == len(bots):
-                await q.message.reply_text("البوت مش موجود في القايمة.")
+                await q.message.reply_text("البوت غير موجود في القائمة.")
                 return
             s["useful_bots"] = keep
             db.mark()
@@ -627,21 +627,21 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("uc:"):
         act, _, cid = data[3:].partition(":")
         if not db.is_admin(uid):
-            await q.message.reply_text("القنوات المفيدة بيديرها المالك بس.")
+            await q.message.reply_text("القنوات المفيدة يديرها المالك فقط.")
             return
         s = db.state["settings"]
         chs = s.setdefault("useful_channels", [])
         if act == "add":
             ctx.user_data["user_await"] = ("usefulch", 0)
             await q.message.reply_text(
-                "ابعت لينك القناة، زي https://t.me/mychannel "
-                "أو لينك دعوة زي https://t.me/+xxxxxxxx.\n"
-                "أو ابعت cancel للإلغاء.")
+                "أرسل رابط القناة، مثل https://t.me/mychannel "
+                "أو رابط دعوة مثل https://t.me/+xxxxxxxx.\n"
+                "أو أرسل cancel للإلغاء.")
             return
         if act == "del":
             keep = [c for c in chs if str(c.get("cid") or 0) != str(cid)]
             if len(keep) == len(chs):
-                await q.message.reply_text("القناة مش موجودة في القايمة.")
+                await q.message.reply_text("القناة غير موجودة في القائمة.")
                 return
             s["useful_channels"] = keep
             db.mark()
@@ -652,8 +652,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data == "up:bot":
         await q.message.reply_text(
-            "ابعت ملف البوت كـ Document (مش نص): بايثون (.py) أو PHP (.php).\n"
-            "الملف بيتفحص الأول، وبعدها هتلاقيه في ملفاتي وتشغّله بنفسك.")
+            "أرسل ملف البوت كـ Document (وليس نصًا): بايثون (.py) أو PHP (.php).\n"
+            "الملف بيتفحص الأول، وبعدها ستجده في ملفاتي وتشغّله بنفسك.")
         return
 
     # --- sites ---
@@ -665,18 +665,18 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if act == "new":
             ctx.user_data["user_await"] = ("site", 0)
             await q.message.reply_text(
-                "ابعت ملف الموقع دلوقتي:\n"
-                "- ملف zip فيه index.html (وملفات CSS والصور معاه)، أو\n"
+                "أرسل ملف الموقع الآن:\n"
+                "- ملف zip يحتوي على index.html (وملفات CSS والصور معاه)، أو\n"
                 "- ملف HTML واحد.\n\n"
-                "الموقع هيتشغل على طول وهتاخد رابط جاهز، والتكلفة %d نقطة.\n"
-                "لو الموقع PHP هيتشغل لوحده على السيرفر." % SITE_COST)
+                "الموقع سيُشغَّل مباشرة وستحصل على رابط جاهز، والتكلفة %d نقطة.\n"
+                "إذا كان الموقع PHP ف سيُشغَّل تلقائيًا على السيرفر." % SITE_COST)
             return
         if act == "link" and len(parts_s) == 3:
             for s_ in u.get("sites", []):
                 if s_["id"] == parts_s[2]:
                     await q.message.reply_text(sites.public_url(uid, s_))
                     return
-            await q.message.reply_text("الموقع مش موجود.")
+            await q.message.reply_text("الموقع غير موجود.")
             return
         if act == "del" and len(parts_s) == 3:
             site = None
@@ -684,14 +684,14 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 if s_["id"] == parts_s[2]:
                     site = s_
             if not site:
-                await q.message.reply_text("الموقع مش موجود.")
+                await q.message.reply_text("الموقع غير موجود.")
                 return
             kb = InlineKeyboardMarkup([[
                 InlineKeyboardButton("حذف نهائي",
                                      callback_data="site:delc:%s" % site["id"]),
                 InlineKeyboardButton("إلغاء", callback_data="site:no")]])
             await q.message.reply_text(
-                "متأكد إنك عايز تمسح موقع %s؟ الرابط هيقف خلاص." % site["name"],
+                "متأكد إنك تريد تمسح موقع %s؟ الرابط سيتوقف خلاص." % site["name"],
                 reply_markup=kb)
             return
         if act == "delc" and len(parts_s) == 3:
@@ -707,7 +707,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 db.mark()
                 await q.message.reply_text("الموقع %s اتمسح." % removed["name"])
             else:
-                await q.message.reply_text("الموقع مش موجود.")
+                await q.message.reply_text("الموقع غير موجود.")
             return
         if act == "no":
             await q.message.reply_text("اتلغى الحذف.")
@@ -720,14 +720,14 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("PHP", callback_data="pro:lang:php")]])
         await q.message.reply_text(
             "اشتراك البوتات: ملفات بلا حدود وحجم الملف حتى 20 ميجا.\n"
-            "اختار لغة بوتاتك:", reply_markup=kb)
+            "اختر لغة بوتاتك:", reply_markup=kb)
         return
 
     if data == "pro:site" and u:
         if db.site_active(u):
             left = max(0, int((u["site_until"] - time.time()) // 86400))
             await q.message.reply_text(
-                "اشتراك استضافة المواقع شغال عندك، باقي %d يوم.\n"
+                "اشتراك استضافة المواقع يعمل عندك، متبقٍ %d يوم.\n"
                 "تقدر ترفع 5 مواقع وحجم الموقع حتى 20 ميجا." % left)
             return
         kb = InlineKeyboardMarkup([[
@@ -739,7 +739,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "• حجم الموقع حتى 20 ميجا بدل 3 ميجا\n"
             "• رابط مباشر لكل موقع، ودعم PHP\n"
             "• مدة وتاريخ انتهاء مستقلين عن اشتراك البوتات\n\n"
-            "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:",
+            "للتفعيل تواصل مع المطور مباشرة وهو سيفعّله لك في دقايق:",
             reply_markup=kb)
         return
 
@@ -747,39 +747,39 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("pro:lang:") and u:
         lang = data.split(":")[-1]
         if db.pro_active(u) and u.get("pro_lang") == lang:
-            await q.message.reply_text("اشتراكك Pro %s شغال أصلاً." % config.LANG_LABEL.get(lang, ""))
+            await q.message.reply_text("اشتراكك Pro %s يعمل أصلاً." % config.LANG_LABEL.get(lang, ""))
             return
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton("التواصل مع المطور",
                                  url="https://t.me/AhmedWaelOmran01")]])
         await q.message.reply_text(
-            "اشتراك البوتات %s - اللي بتاخده فعلياً:\n\n"
+            "اشتراك البوتات %s - التي تحصل عليها فعلياً:\n\n"
             "• ملفات بلا حدود بدل 3 ملفات في الخطة المجانية\n"
             "• حجم الملف حتى 20 ميجا بدل 1 ميجا\n"
             "• مساحة أكبر لبوتاتك على السيرفر\n"
-            "• اشتراك مستقل بتاريخ انتهاء لوحده، غير اشتراك المواقع\n\n"
+            "• اشتراك مستقل بتاريخ انتهاء تلقائيًا، غير اشتراك المواقع\n\n"
             "• تقدر تجدد أو توقف وقت ما تحب\n\n"
-            "للتفعيل كلم المطور مباشرة وهو هيفعّلهولك في دقايق:"
+            "للتفعيل تواصل مع المطور مباشرة وهو سيفعّله لك في دقايق:"
             % config.LANG_LABEL.get(lang, ""), reply_markup=kb)
         return
 
     # --- owner: broadcast confirm ---
     if data.startswith("own:"):
         if not db.is_owner(uid):
-            await q.message.reply_text("للمالك بس.")
+            await q.message.reply_text("للمالك فقط.")
             return
         parts = data.split(":")
         act = parts[1] if parts[1] != "bc" else "bc:" + parts[2]
         if act in ("bc:send", "bc:sendpin"):
             text = ctx.user_data.pop("bc_text", None)
             if not text:
-                await q.message.reply_text("مفيش رسالة محفوظة.")
+                await q.message.reply_text("لا يوجد رسالة محفوظة.")
                 return
             pin = act == "bc:sendpin"
             await q.message.reply_text(
                 "بدأت الإرسال لـ %d مستخدم%s.\nهبلغك هنا لما يخلص."
                 % (len(db.state["users"]),
-                   "، وهثبّت الرسالة في كل شات" if pin else ""))
+                   "، وهثبّت الرسالة في كل محادثة" if pin else ""))
             asyncio.ensure_future(_broadcast(ctx.bot, db, q.message.chat_id,
                                              text, pin))
         elif act == "bc:cancel":
@@ -809,7 +809,7 @@ async def _broadcast(bot, db, owner_chat, text, pin):
         await asyncio.sleep(0.06)
     summary = "خلصت الإرسال: %d وصل، %d فشل." % (ok, fail)
     if pin:
-        summary += "\nاتثبتت في %d شات، والتثبيت فشل في %d." % (pinned, pin_fail)
+        summary += "\nاتثبتت في %d محادثة، والتثبيت فشل في %d." % (pinned, pin_fail)
     try:
         await bot.send_message(owner_chat, summary)
     except Exception:
@@ -844,7 +844,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     data = q.data or ""
     await q.answer()
     if not db.is_admin(uid):
-        await q.message.reply_text("لوحة التحكم للمالك والمشرفين بس.")
+        await q.message.reply_text("لوحة التحكم للمالك والمشرفين فقط.")
         return
     parts = data.split(":")
     act = parts[1]
@@ -920,8 +920,8 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             elif act == "files" and tu:
                 files = "\n".join("• %s (%s%s)" % (
                     f["name"], f["lang"],
-                    " - شغال" if runner.is_running(t_uid, f["name"]) else "")
-                    for f in tu.get("files", [])) or "مفيش ملفات"
+                    " - يعمل" if runner.is_running(t_uid, f["name"]) else "")
+                    for f in tu.get("files", [])) or "لا يوجد ملفات"
                 await _edit(q, "ملفات %s:\n%s" % (tu["name"], files),
                             _back_kb("u:back:%d" % t_uid))
         return
@@ -932,7 +932,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                   "gift:type", "admins", "adm:add", "adm:del", "notify", "maint",
                   "blocked", "search", "autorestart", "mainttext"}
     if act in owner_only and not db.is_owner(uid):
-        await q.message.reply_text("دي للمالك بس.")
+        await q.message.reply_text("هذه للمالك فقط.")
         return
 
     if act == "back":
@@ -947,8 +947,8 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         boot = ctx.bot_data.get("boot_ts", time.time())
         up_min = int(time.time() - boot) // 60
         await _edit(q,
-            "الإحصائيات:\nالمستخدمون: %d (+%d النهاردة)\nPro: %d\n"
-            "بوتات شغالة دلوقتي: %d\nإجمالي الملفات: %d\nدعوات: %d\n"
+            "الإحصائيات:\nالمستخدمون: %d (+%d اليوم)\nPro: %d\n"
+            "بوتات تعمل الآن: %d\nإجمالي الملفات: %d\nدعوات: %d\n"
             "مدة تشغيل السيرفر: %d ساعة %d دقيقة"
             % (len(users), new_today, pro, runner.running_count(), files, refs,
                up_min // 60, up_min % 60),
@@ -960,12 +960,12 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 rows.append([InlineKeyboardButton(
                     "%s (@%s)" % (x["name"][:20], x.get("username") or "—"),
                     callback_data="u:card:%s" % k)])
-        txt = "المحظورون: %d" % len(rows) if rows else "مفيش محظورين."
+        txt = "المحظورون: %d" % len(rows) if rows else "لا يوجد محظورين."
         rows.append([InlineKeyboardButton("رجوع", callback_data="o:back")])
         await _edit(q, txt, InlineKeyboardMarkup(rows))
     elif act == "search":
         ctx.user_data["await"] = "user_search"
-        await _edit(q, "ابعت ID أو يوزر أو جزء من اسم المستخدم اللي تدور عليه:",
+        await _edit(q, "أرسل ID أو يوزر أو جزء من اسم المستخدم الذي تبحث عنه:",
                     _back_kb("o:back"))
     elif act == "autorestart":
         s["auto_restart"] = not s.get("auto_restart", True)
@@ -985,14 +985,14 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _edit(q, "آخر المستخدمين:", InlineKeyboardMarkup(rows))
     elif act == "bc":
         ctx.user_data["await"] = "broadcast"
-        await _edit(q, "ابعت الرسالة اللي عايز توصل لكل المستخدمين:", _back_kb("o:back"))
+        await _edit(q, "أرسل الرسالة التي تريد توصل لكل المستخدمين:", _back_kb("o:back"))
     elif act == "prouser":
         ctx.user_data["await"] = "pro_user"
-        await _edit(q, "ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له Pro:",
+        await _edit(q, "أرسل معرف الشخص (بالـ @) أو رقمه (ID) لكي تفعّل له Pro:",
                     _back_kb("o:back"))
     elif act == "prousersite":
         ctx.user_data["await"] = "pro_user_site"
-        await _edit(q, "ابعت يوزر الشخص (بالـ @) أو رقمه (ID) عشان تفعّل له "
+        await _edit(q, "أرسل معرف الشخص (بالـ @) أو رقمه (ID) لكي تفعّل له "
                        "اشتراك استضافة المواقع:", _back_kb("o:back"))
     elif act == "ch":
         rows = [[InlineKeyboardButton("حذف %s" % (e.get("title") if isinstance(e, dict) else e),
@@ -1004,8 +1004,8 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     InlineKeyboardMarkup(rows))
     elif act == "chadd":
         ctx.user_data["await"] = "add_channel"
-        await _edit(q, "ابعت لينك القناة أو الجروب (مثال https://t.me/mychannel).\n"
-                       "شرط: البوت يكون أدمن فيها عشان يقدر يتأكد من الاشتراك.",
+        await _edit(q, "أرسل رابط القناة أو الجروب (مثال https://t.me/mychannel).\n"
+                       "شرط: البوت يكون أدمن فيها لكي يقدر يتأكد من الاشتراك.",
                     _back_kb("o:back"))
     elif act == "chdel":
         try:
@@ -1022,16 +1022,16 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     InlineKeyboardMarkup(rows))
     elif act == "rename":
         ctx.user_data["await"] = "rename"
-        await _edit(q, "ابعت الاسم الجديد للبوت:", _back_kb("o:back"))
+        await _edit(q, "أرسل الاسم الجديد للبوت:", _back_kb("o:back"))
     elif act == "welcome":
         ctx.user_data["await"] = "welcome"
         await _edit(q,
-            "رسالة الترحيب الحالية:\n%s\n\nابعت الجديدة ({name} = الاسم، {id} = الرقم،"
+            "رسالة الترحيب الحالية:\n%s\n\nأرسل الجديدة ({name} = الاسم، {id} = الرقم،"
             " {plan} = الخطة، {points} = النقاط):" % s["welcome"],
             _back_kb("o:back"))
     elif data == "o:gift":
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("الهدية: %s" % ("شغالة" if s["gift_enabled"] else "متوقفة"),
+            [InlineKeyboardButton("الهدية: %s" % ("تعمل" if s["gift_enabled"] else "متوقفة"),
                                   callback_data="o:gift:tog"),
              InlineKeyboardButton("القيمة: %s نقطة" % s["gift_amount"],
                                   callback_data="o:gift:amt")],
@@ -1043,7 +1043,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             s["gift_enabled"] = not s["gift_enabled"]
             db.mark()
             kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton("الهدية: %s" % ("شغالة" if s["gift_enabled"] else "متوقفة"),
+                [InlineKeyboardButton("الهدية: %s" % ("تعمل" if s["gift_enabled"] else "متوقفة"),
                                       callback_data="o:gift:tog"),
                  InlineKeyboardButton("القيمة: %s نقطة" % s["gift_amount"],
                                       callback_data="o:gift:amt")],
@@ -1051,7 +1051,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await _edit(q, "إعدادات الهدية اليومية (نقاط):", kb)
         elif sub == "amt":
             ctx.user_data["await"] = "gift_amount"
-            await _edit(q, "ابعت القيمة (رقم):", _back_kb("o:back"))
+            await _edit(q, "أرسل القيمة (رقم):", _back_kb("o:back"))
     elif act == "admins":
         rows = []
         for a in db.state["admins"]:
@@ -1065,7 +1065,7 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif act == "adm":
         if parts[2] == "add":
             ctx.user_data["await"] = "add_admin"
-            await _edit(q, "ابعت يوزر المشرف الجديد (بالـ @) أو رقمه:", _back_kb("o:back"))
+            await _edit(q, "أرسل معرف المشرف الجديد (بالـ @) أو رقمه:", _back_kb("o:back"))
         elif parts[2] == "del":
             try:
                 db.state["admins"].remove(int(parts[3]))
@@ -1091,5 +1091,5 @@ async def on_callback_admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _edit(q, await _panel_text(db), panel_kb(db))
     elif act == "mainttext":
         ctx.user_data["await"] = "maint_text"
-        await _edit(q, "ابعت نص رسالة الصيانة الجديدة:",
+        await _edit(q, "أرسل نص رسالة الصيانة الجديدة:",
                     _back_kb("o:back"))
