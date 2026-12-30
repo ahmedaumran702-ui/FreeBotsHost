@@ -24,6 +24,20 @@ COOKIE = "uh_sess"
 NONCE_COOKIE = "uh_nonce"
 
 PENDING = {}              # nonce -> {code, exp, tries, uid, chat_id}
+MAX_PENDING = 2000        # hard cap so a flood cannot grow memory
+RATE = {}                 # ip -> [window_start, count]
+RATE_WINDOW = 60
+RATE_START = 12           # /auth/start per minute per ip
+RATE_VERIFY = 25          # /auth/verify per minute per ip
+
+
+def _rate_ok(ip, limit):
+    now = _now()
+    slot = RATE.setdefault(ip or "?", [now, 0])
+    if now - slot[0] >= RATE_WINDOW:
+        slot[0], slot[1] = now, 0
+    slot[1] += 1
+    return slot[1] <= limit
 
 
 def _now():
@@ -31,6 +45,11 @@ def _now():
 
 
 def new_nonce():
+    if len(PENDING) >= MAX_PENDING:
+        _prune()
+        if len(PENDING) >= MAX_PENDING:
+            for k in list(PENDING)[:len(PENDING) - MAX_PENDING + 1]:
+                PENDING.pop(k, None)
     nonce = secrets.token_hex(16)
     PENDING[nonce] = {"code": None, "exp": _now() + CODE_TTL, "tries": 0,
                       "uid": None, "chat_id": None}
@@ -131,6 +150,10 @@ def add_routes(app, db, login_bot, site_dir=None):
             return web.Response(text=fh.read(), content_type="text/html")
 
     async def start(request):
+        ip = request.headers.get("CF-Connecting-IP") or request.remote or "?"
+        if not _rate_ok("start:" + ip, RATE_START):
+            return web.json_response({"error": "محاولات كثيرة، انتظر دقيقة."},
+                                     status=429)
         nonce = new_nonce()
         resp = web.json_response(
             {"nonce": nonce,
@@ -140,6 +163,10 @@ def add_routes(app, db, login_bot, site_dir=None):
         return resp
 
     async def verify_view(request):
+        ip = request.headers.get("CF-Connecting-IP") or request.remote or "?"
+        if not _rate_ok("verify:" + ip, RATE_VERIFY):
+            return web.json_response({"error": "محاولات كثيرة، انتظر دقيقة."},
+                                     status=429)
         try:
             body = await request.json()
         except Exception:
