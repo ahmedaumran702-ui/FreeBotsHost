@@ -97,6 +97,9 @@ class Runner:
         self.auto_restart = True
         self.mem_for = None
         self.procs = {}             # "uid|file" -> Proc
+        self.queue = []             # waiting starts, in arrival order
+        self.plan_max = None        # func(uid) -> how many bots at once
+        self._draining = False
         self.notify = notify        # async func(uid, text)
         self.on_exit = None         # async func(uid, fname, code, still_running)
         self.crash_handler = None   # async func(uid, fname, code, tail)
@@ -107,6 +110,118 @@ class Runner:
 
     def running_count(self):
         return sum(1 for p in self.procs.values() if p.proc and p.proc.returncode is None)
+
+    def max_for(self, uid):
+        """Bots this user may run at once (plan limit, never above the server)."""
+        try:
+            lim = int(self.plan_max(uid)) if self.plan_max else config.RUN_FREE_MAX
+        except Exception:
+            lim = getattr(config, "RUN_FREE_MAX", 3)
+        return max(1, min(lim, config.MAX_RUNNING))
+
+    def queue_pos(self, uid, fname):
+        for i, e in enumerate(self.queue):
+            if e["uid"] == uid and e["fname"] == fname:
+                return i + 1
+        return 0
+
+    def is_queued(self, uid, fname=None):
+        if fname is None:
+            return any(e["uid"] == uid for e in self.queue)
+        return any(e["uid"] == uid and e["fname"] == fname for e in self.queue)
+
+    def _enqueue(self, uid, fname, path, lang, token=None, env_vars=None):
+        if self.is_queued(uid, fname):
+            return False
+        self.queue.append({"uid": uid, "fname": fname, "path": path,
+                           "lang": lang, "token": token, "env_vars": env_vars})
+        return True
+
+    def dequeue(self, uid, fname):
+        n = len(self.queue)
+        self.queue = [e for e in self.queue
+                      if not (e["uid"] == uid and e["fname"] == fname)]
+        return len(self.queue) != n
+
+    async def _rebalance(self):
+        """Free one slot for a waiting account that has none running."""
+        if not self.queue:
+            return False
+        waiting = {e["uid"] for e in self.queue}
+        starved = [u for u in waiting if self.running_for(u) == 0]
+        if not starved:
+            return False
+        fair = max(1, config.MAX_RUNNING // max(1, len(waiting)))
+        counts = {}
+        for p in self.procs.values():
+            if p.proc and p.proc.returncode is None:
+                counts[p.uid] = counts.get(p.uid, 0) + 1
+        # Anyone holding more than a fair share can lose a bot, even if they
+        # also have one waiting: only accounts with nothing running are exempt.
+        over = sorted([(c, u) for u, c in counts.items()
+                       if u not in starved and c > fair], reverse=True)
+        if not over:
+            return False
+        victim_uid = over[0][1]
+        cands = [p for p in self.procs.values()
+                 if p.uid == victim_uid and p.proc and p.proc.returncode is None]
+        if not cands:
+            return False
+        victim = min(cands, key=lambda p: p.started_at or 0)
+        self._enqueue(victim.uid, victim.file, victim.path, victim.lang,
+                      victim.token, victim.env)
+        await self.notify(
+            victim.uid,
+            "البوت %s رجع لقائمة الانتظار مؤقتًا عشان ياخد حسابه مكانه العادل، "
+            "وهيرجع يعمل تلقائيًا أول ما مكان يفضى." % victim.file)
+        await self.stop(victim.uid, victim.file)
+        return True
+
+    async def _drain(self):
+        """Start queued bots while there is room, keeping shares fair."""
+        if self._draining:
+            return
+        self._draining = True
+        try:
+            for _ in range(50):
+                if not self.queue:
+                    return
+                if self.running_count() >= config.MAX_RUNNING:
+                    # Full: if a waiting account has nothing running and someone
+                    # else holds more than a fair share, free a slot and retry.
+                    if await self._rebalance():
+                        continue
+                    return
+                if self.total_mem_mb() > config.MEM_GUARD_MB:
+                    return
+                waiting = {e["uid"] for e in self.queue}
+                fair = max(1, config.MAX_RUNNING // max(1, len(waiting)))
+                pick = None
+                for e in self.queue:
+                    run = self.running_for(e["uid"])
+                    if run >= self.max_for(e["uid"]):
+                        continue
+                    if len(waiting) > 1 and run >= fair:
+                        continue
+                    pick = e
+                    break
+                if pick is None:
+                    if not await self._rebalance():
+                        return
+                    continue
+                self.queue.remove(pick)
+                ok, msg = await self.start(
+                    pick["uid"], pick["fname"], pick["path"], pick["lang"],
+                    pick.get("token"), pick.get("env_vars"), from_queue=True)
+                if not ok:
+                    self.queue.insert(0, pick)
+                    return
+                await self.notify(
+                    pick["uid"],
+                    "فضي مكان: البوت %s بدأ التشغيل من قائمة الانتظار."
+                    % pick["fname"])
+        finally:
+            self._draining = False
 
     def running_for(self, uid):
         return sum(1 for p in self.procs.values()
@@ -236,23 +351,23 @@ class Runner:
             cwd=udir, env=env, preexec_fn=_limits_for(uid, mem_mb))
         return proc
 
-    async def start(self, uid, fname, path, lang, token=None, env_vars=None):
+    async def start(self, uid, fname, path, lang, token=None, env_vars=None,
+                    from_queue=False):
         if self.is_running(uid, fname):
             return True, "يعمل بالفعل"
-        if self.running_for(uid) >= getattr(config, "USER_RUN_MAX", 2):
-            return False, ("عندك %d بوت شغّال بالفعل، والحد الأقصى %d في نفس الوقت. "
-                           "أوقف واحدًا أولًا."
-                           % (self.running_for(uid),
-                              getattr(config, "USER_RUN_MAX", 2)))
-        if self.running_for(uid) >= getattr(config, "USER_RUN_MAX", 2):
-            return False, ("عندك %d بوت شغّال بالفعل، والحد الأقصى %d في نفس الوقت."
-                           % (self.running_for(uid),
-                              getattr(config, "USER_RUN_MAX", 2)))
-        if self.running_count() >= config.MAX_RUNNING:
-            return False, "السيرفر ممتلئ الآن، حاول مرة أخرى بعد قليلًا"
-        if self.total_mem_mb() > config.MEM_GUARD_MB:
-            return False, ("السيرفر مشغول الآن والذاكرة شبه متملية. "
-                           "حاول مرة أخرى بعد قليلًا أو أغلق ملف من ملفاتك.")
+        self.dequeue(uid, fname)
+        lim = self.max_for(uid)
+        if not from_queue and (self.running_for(uid) >= lim
+                               or self.running_count() >= config.MAX_RUNNING
+                               or self.total_mem_mb() > config.MEM_GUARD_MB):
+            if self.running_for(uid) >= lim:
+                why = ("عندك %d بوت شغّال بالفعل والحد %d في نفس الوقت."
+                       % (self.running_for(uid), lim))
+            else:
+                why = "السيرفر مشغول الآن."
+            self._enqueue(uid, fname, path, lang, token, env_vars)
+            return True, ("%s البوت في الانتظار، سيعمل تلقائيًا عند توفر مكان."
+                          % why)
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
@@ -528,6 +643,7 @@ class Runner:
         p.wh = False
         try:
             await asyncio.wait_for(asyncio.shield(p.proc.wait()), timeout=6)
+            asyncio.ensure_future(self._drain())
             return True, "اتوقف"
         except asyncio.TimeoutError:
             pass
@@ -573,6 +689,12 @@ class Runner:
         await self.notify(p.uid, "الملف %s وقع (كود %s)." % (p.file, code))
 
     async def _watch(self, p):
+        try:
+            await self._watch_inner(p)
+        finally:
+            asyncio.ensure_future(self._drain())
+
+    async def _watch_inner(self, p):
         proc = p.proc
         code = await proc.wait()
         if p.stopping:
