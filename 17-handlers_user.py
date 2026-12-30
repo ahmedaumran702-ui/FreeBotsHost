@@ -607,6 +607,12 @@ async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
                         data = z.read(i)
                     except (RuntimeError, zipfile.BadZipFile):
                         data = b""
+                elif i.filename.lower().endswith((".py", ".php")):
+                    # Too big to scan means too big to run unread.
+                    await msg.edit_text(
+                        "الملف %s أكبر من 2 ميجا، فلا يمكن فحصه. "
+                        "قسّمه أو صغّره ثم ارفعه." % i.filename)
+                    return
                 verdict, reason = (scanner.scan_bytes(data, i.filename)
                                    if data else ("", ""))
                 if verdict:
@@ -619,7 +625,8 @@ async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
                     return
                 listing.append("• %s (%s)" % (i.filename,
                                               util.fmt_size(i.file_size)))
-                if (i.filename.lower().endswith((".py", ".php"))
+                if (data
+                        and i.filename.lower().endswith((".py", ".php"))
                         and i.file_size > main_size):
                     main_name, main_size = i.filename, i.file_size
             if not main_name:
@@ -701,19 +708,28 @@ async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
 
 
 async def _syntax_check(path, lang):
+    import shutil as _sh
+    import tempfile as _tf
+    tmpdir = _tf.mkdtemp(prefix="uhpc-")
     if lang == "python":
+        cfile = os.path.join(tmpdir, "out.pyc")
         cmd = ["python3", "-c",
-               "import py_compile,sys;py_compile.compile(sys.argv[1],cfile='/tmp/pc_%d.pyc',doraise=True)" % os.getpid(),
-               path]
+               "import py_compile,sys;py_compile.compile(sys.argv[1],cfile=sys.argv[2],doraise=True)",
+               path, cfile]
     else:
         cmd = ["php", "-l", path]
     try:
         p = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            *cmd, cwd=tmpdir,
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": tmpdir,
+                 "TMPDIR": tmpdir},
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         out, _ = await asyncio.wait_for(p.communicate(), timeout=20)
         return p.returncode == 0, out.decode("utf-8", "replace")
     except Exception as e:
         return False, str(e)
+    finally:
+        _sh.rmtree(tmpdir, ignore_errors=True)
 
 
 async def _sites_section(update, ctx, db, uid, u):
