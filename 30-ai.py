@@ -457,6 +457,25 @@ def reset_history(u):
     u.setdefault("ai", {})["hist"] = []
 
 
+def split_chunks(code, size):
+    """Cut a file into pieces near function/class boundaries."""
+    lines = (code or "").splitlines(keepends=True)
+    parts, cur, cur_len = [], [], 0
+    for line in lines:
+        starts_block = (line[:1] not in (" ", "\t")
+                        and (line.startswith(("def ", "class ", "@"))
+                             or line.startswith(("async def ",))))
+        if cur and cur_len + len(line) > size and (
+                starts_block or cur_len > size * 1.4):
+            parts.append("".join(cur))
+            cur, cur_len = [], 0
+        cur.append(line)
+        cur_len += len(line)
+    if cur:
+        parts.append("".join(cur))
+    return parts or [code or ""]
+
+
 def code_block(text):
     """The longest fenced block in a reply, or the whole reply."""
     blocks = re.findall(r"```(?:[A-Za-z0-9_+-]*)\n(.*?)```", text or "", re.S)
