@@ -160,6 +160,146 @@ async def _show_file(q, db, runner, uid, u, idx):
     return meta
 
 
+async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
+    """Ask the assistant to review one of the user's files, or to fix it."""
+    import ai
+    import scanner
+    import handlers_user as hu
+
+    if not ai.enabled():
+        await q.message.reply_text("الذكاء الاصطناعي مش متاح دلوقتي.")
+        return
+    ok, used, limit = ai.quota(db, uid, u)
+    if not ok:
+        await q.message.reply_text(
+            "خلصت رسايل الذكاء النهاردة (%d رسالة). ارجع بكرة." % limit)
+        return
+    name = meta["name"]
+    path = os.path.join(util.user_dir(uid), name)
+    if not os.path.isfile(path):
+        try:
+            await util.ensure_files(ctx.bot, uid, u)
+        except Exception:
+            pass
+    if not os.path.isfile(path):
+        await q.message.reply_text("مش لاقي الملف على السيرفر، ارفعه تاني.")
+        return
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    if size > config.AI_MAX_FILE:
+        await q.message.reply_text(
+            "الملف أكبر من اللي الذكاء يقدر يقراه (%d كيلو)."
+            % (config.AI_MAX_FILE // 1024))
+        return
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            code = fh.read()
+    except OSError as e:
+        await q.message.reply_text("قراءة الملف فشلت: %r" % e)
+        return
+
+    await q.message.reply_text("ببعت الملف للذكاء..." if act == "aicheck"
+                               else "بصلّح الملف بالذكاء...")
+    if act == "aicheck":
+        prompt = ("راجع كود البوت ده وقولي المشاكل أو الأخطاء في نقاط قصيرة جدًا، "
+                  "من غير ما ترجع كود.\n\n```\n" + code[:60000] + "\n```")
+        try:
+            out = await ai.ask([{"role": "user", "content": prompt}],
+                               agent="explain", max_tokens=800, db=db)
+        except Exception as e:
+            print("[ai] check failed: %r" % e, flush=True)
+            await q.message.reply_text("الذكاء مش متاح دلوقتي، جرب تاني.")
+            return
+        ai.consume(db, uid, u)
+        db.mark()
+        for part in _chunks(out):
+            await q.message.reply_text(part)
+        return
+
+    prompt = ("صلّح الأخطاء في كود البوت ده، ورجّع الملف كامل جاهز للتشغيل "
+              "جوه ```...``` من غير أي شرح.\n\n```\n" + code[:60000] + "\n```")
+    try:
+        out = await ai.ask([{"role": "user", "content": prompt}],
+                           agent="fix", max_tokens=config.AI_MAX_TOKENS, db=db)
+    except Exception as e:
+        print("[ai] fix failed: %r" % e, flush=True)
+        await q.message.reply_text("الذكاء مش متاح دلوقتي، جرب تاني.")
+        return
+    ai.consume(db, uid, u)
+    db.mark()
+    fixed = ai.code_block(out)
+    if not fixed:
+        await q.message.reply_text("الذكاء مرجّعش كود. جرب تاني.")
+        return
+    verdict, reason = scanner.scan_text(fixed, name)
+    if verdict:
+        await q.message.reply_text(
+            "النسخة المصححة اترفضت من الفحص الأمني: %s\nماتحفظتش." % reason)
+        return
+    tmp = path + ".ai"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(fixed)
+        okc, out2 = await hu._syntax_check(tmp, meta.get("lang") or "python")
+    except Exception as e:
+        okc, out2 = False, repr(e)
+    if not okc:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        await q.message.reply_text(
+            "الكود اللي رجع فيه خطأ في الصيغة، ماتحفظش:\n<code>%s</code>"
+            % str(out2)[-800:], parse_mode="HTML")
+        return
+    base, ext = os.path.splitext(name)
+    newname = "%s-fixed%s" % (base, ext or ".py")
+    final = os.path.join(util.user_dir(uid), newname)
+    try:
+        os.replace(tmp, final)
+        os.chmod(final, 0o644)
+    except OSError as e:
+        await q.message.reply_text("حفظ النسخة فشل: %r" % e)
+        return
+    sent = None
+    try:
+        with open(final, "rb") as fh:
+            sent = await ctx.bot.send_document(
+                uid, fh, filename=newname,
+                caption="النسخة المصححة: %s\nمش شغالة لوحدها." % newname)
+    except Exception as e:
+        print("[ai] send fixed failed: %r" % e, flush=True)
+    fid = sent.document.file_id if sent is not None else None
+    entry = {"name": newname, "file_id": fid, "lang": meta.get("lang") or "python",
+             "size": len(fixed), "added": int(time.time()), "running": False,
+             "token": None}
+    names = [f["name"] for f in u.get("files", [])]
+    if newname in names:
+        u["files"][names.index(newname)] = entry
+    else:
+        u["files"].append(entry)
+    db.mark()
+    await q.message.reply_text(
+        "النسخة المصححة اتحفظت باسم: %s\nهتلاقيها في ملفاتي، وشغّلها لما تحب."
+        % newname)
+
+
+def _chunks(text, size=3800):
+    out, cur = [], ""
+    for line in (text or "").splitlines(True):
+        if len(cur) + len(line) > size:
+            if cur:
+                out.append(cur)
+            cur = line[:size]
+        else:
+            cur += line
+    if cur:
+        out.append(cur)
+    return out or [""]
+
+
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     db = _db(ctx)
     runner = ctx.bot_data["runner"]
@@ -219,6 +359,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             meta = u["files"][idx]
         except (ValueError, IndexError):
             await _show_files(q, db, runner, uid, u)
+            return
+        if act in ("aicheck", "aifix"):
+            await _ai_file(q, ctx, db, runner, uid, u, idx, meta, act)
             return
         if act == "open":
             await _show_file(q, db, runner, uid, u, idx)
