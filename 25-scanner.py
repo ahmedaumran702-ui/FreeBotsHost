@@ -65,6 +65,13 @@ _HOST_ENV = {"BACKUP_CHAT_ID", "CLOUDFLARE_API_TOKEN",
 # Process inspection, which is how one bot reads another's command line/token.
 _PROC_SNOOP = re.compile(r"(ps\s+(-[a-z]+\s+)*(aux|ax|ef|e)|pgrep\s+-a|/proc/\d+)", re.I)
 
+# The server's own network: a user bot has no business talking to loopback,
+# link-local or private ranges, which is how one bot reaches the host's own
+# services.
+_INTERNAL = re.compile(
+    r"https?://(127\.|localhost|0\.0\.0\.0|\[::1\]|169\.254\.|10\.|"
+    r"192\.168\.|172\.(1[6-9]|2\d|3[01])\.)", re.I)
+
 # Throwaway drop boxes used to ship stolen data out.
 _EXFIL = re.compile(r"(webhook\.site|pastebin\.com/raw|discord(app)?\.com/api/webhooks)", re.I)
 
@@ -171,6 +178,8 @@ def _literal_verdict(value):
         return "ban", "شل عكسي"
     if _EXFIL.search(value):
         return "reject", "قناة تسريب بيانات"
+    if _INTERNAL.search(value):
+        return "reject", "الوصول لشبكة السيرفر الداخلية"
     return "", ""
 
 
@@ -287,6 +296,8 @@ def _text_verdict(text):
         return "reject", "محاولة وصول لملفات السيرفر"
     if _PROC_SNOOP.search(text):
         return "reject", "تصفح عمليات السيرفر"
+    if _INTERNAL.search(text):
+        return "reject", "الوصول لشبكة السيرفر الداخلية"
     for name in _HOST_ENV:
         if re.search(r"(environ|getenv|\$_ENV|\$_SERVER)[^\n]{0,40}%s" % name, text):
             return "reject", "محاولة قراءة أسرار السيرفر (%s)" % name
