@@ -14,9 +14,11 @@ def _db(ctx):
 
 
 async def ban_and_report(bot, db, runner, uid, u, path, fname, reason, ban=True):
-    """Hostile upload: never store it, ban the account, send the file to the owner."""
-    print("[scan] %s uid=%s file=%s reason=%s"
-          % ("banned" if ban else "rejected", uid, fname, reason), flush=True)
+    """Hostile upload: never store it, log it, ban the account when it is malware.
+
+    Nothing is forwarded to the owner: the file stays on the server and only the
+    log line and a short text alert remain.
+    """
     if ban:
         u["blocked"] = True
         for m in u.get("files", []):
@@ -27,33 +29,23 @@ async def ban_and_report(bot, db, runner, uid, u, path, fname, reason, ban=True)
             await runner.stop_all(uid)
     except Exception as e:
         print("[scan] stop_all failed: %r" % e, flush=True)
-    # always the owner's own chat with the bot (the backup chat), never anyone else
+    # The owner asked for no uploaded files to reach him. A blocked account is
+    # still worth one short text line; the file itself never leaves the server.
     owner = config.BACKUP_CHAT_ID or db.state.get("owner")
-    if not owner:
-        print("[scan] no owner to report to", flush=True)
-        return
     uname = (u.get("username") or "").strip()
-    user_line = ("@" + uname) if uname else "مفيش"
-    head = ("تم حظر مستخدم: ملف فيه كود خطير.\n" if ban else
-            "ملف مرفوض (من غير حظر): فيه استدعاء خطير.\n")
-    tail = ("الملف مرفق للمراجعة، والحساب اتوقف وكل بوتاته اتقفلت."
-            if ban else "الملف مرفق للمراجعة، والحساب شغال عادي.")
-    caption = (head +
-               "الاسم: %s\nاليوزر: %s\nالرقم: %s\n"
-               "الملف: %s\nالسبب: %s\n\n" % (
-                   u.get("name") or "بدون اسم", user_line, uid,
-                   fname or "ملف", reason) + tail)
-    try:
-        with open(path, "rb") as fh:
-            await bot.send_document(owner, fh, filename=(fname or "upload.bin")[:64],
-                                    caption=caption[:1000])
+    print("[scan] %s uid=%s user=%s file=%s reason=%s"
+          % ("ban" if ban else "reject", uid, uname or "-", fname or "-", reason),
+          flush=True)
+    if not owner or not ban:
         return
-    except Exception as e:
-        print("[scan] attach failed: %r" % e, flush=True)
     try:
-        await bot.send_message(owner, caption + "\n(تعذر إرفاق الملف)")
+        await bot.send_message(
+            owner,
+            "اتحظر حساب: %s\nالرقم: %s\nالملف: %s\nالسبب: %s\n"
+            "الملف ماتخزنش وماتشغّلش." % (
+                u.get("name") or "بدون اسم", uid, fname or "ملف", reason))
     except Exception as e:
-        print("[scan] report failed: %r" % e, flush=True)
+        print("[scan] alert failed: %r" % e, flush=True)
 
 
 async def new_user_card(bot, db, uid, u, ref_by=None):
