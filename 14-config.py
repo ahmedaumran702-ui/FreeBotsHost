@@ -68,5 +68,12 @@ AI_MAX_TOKENS = 1500                   # output cap per reply
 AI_TIMEOUT = 60                        # seconds per provider call
 AI_MAX_FILE = 100 * 1024               # biggest file we send to the model
 
+# --- website login ---
+LOGIN_BOT_TOKEN = os.environ.get("LOGIN_BOT_TOKEN", "")
+LOGIN_BOT_USERNAME = os.environ.get("LOGIN_BOT_USERNAME", "UltraHostLoginBot")
+SITE_URL = os.environ.get("SITE_URL",
+                          "https://freebotshost-production.up.railway.app")
+LOGIN_REQUIRED = os.environ.get("LOGIN_REQUIRED", "0") == "1"
+
 LANGS = {"py": "python", "php": "php"}
 LANG_LABEL = {"python": "بايثون", "php": "PHP"}
