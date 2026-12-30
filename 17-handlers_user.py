@@ -14,6 +14,7 @@ from telegram.ext import ContextTypes
 
 import config
 import scanner
+import ai
 import cf
 import sites
 import util
@@ -703,6 +704,60 @@ async def _sched_input(update, ctx, db, runner, uid, u, idx, which, text):
         reply_markup=util.section_kb())
 
 
+def _ai_split(text, size=3800):
+    """Split a long answer into Telegram-sized messages on line breaks."""
+    out, cur = [], ""
+    for line in (text or "").splitlines(True):
+        if len(cur) + len(line) > size:
+            if cur:
+                out.append(cur)
+            cur = line[:size]
+        else:
+            cur += line
+    if cur:
+        out.append(cur)
+    return out or [""]
+
+
+async def _ai_chat(update, ctx, db, uid, u, text):
+    if not ai.enabled():
+        await update.message.reply_text(
+            "الذكاء الاصطناعي مش متاح دلوقتي. جرب تاني بعد شوية.")
+        return
+    ok, used, limit = ai.quota(db, uid, u)
+    if not ok:
+        await update.message.reply_text(
+            "خلصت رسايل الذكاء النهاردة (%d رسالة).\n"
+            "ارجع بكرة، أو ابدأ محادثة جديدة لما تحب." % limit)
+        return
+    hist = ai.history(u)
+    hist.append({"role": "user", "content": (text or "")[:4000]})
+    note = await update.message.reply_text("بفكر...")
+    try:
+        out = await ai.ask(hist[-20:], agent=ai.pick_agent(text), db=db)
+    except Exception as e:
+        print("[ai] chat failed: %r" % e, flush=True)
+        try:
+            hist.pop()
+        except IndexError:
+            pass
+        await note.edit_text("الذكاء مش متاح دلوقتي، جرب تاني بعد شوية.")
+        return
+    ai.consume(db, uid, u)
+    hist.append({"role": "assistant", "content": out[:4000]})
+    del hist[:-20]
+    db.mark()
+    try:
+        await note.delete()
+    except Exception:
+        pass
+    for part in _ai_split(out):
+        await update.message.reply_text(part)
+    await update.message.reply_text(
+        "فاضل لك %d رسالة النهاردة." % max(0, limit - used - 1),
+        reply_markup=util.ai_kb())
+
+
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user is None:
         return
@@ -761,6 +816,30 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _slug_input(update, ctx, db, uid, u, text)
         return
 
+    if word == util.BTN_AI:
+        ctx.user_data["ai_mode"] = True
+        ok, used, limit = ai.quota(db, uid, u)
+        await update.message.reply_text(
+            "اسأل الذكاء الاصطناعي عن أي حاجة تخص بوتك أو كودك.\n"
+            "معاك %d رسالة النهاردة، وفاضل %d.\n"
+            "«محادثة جديدة» بتبدأ من الأول." % (limit, max(0, limit - used)),
+            reply_markup=util.ai_kb())
+        return
+    if ctx.user_data.get("ai_mode") and word == util.BTN_NEWCHAT:
+        ai.reset_history(u)
+        db.mark()
+        await update.message.reply_text("ابتدينا محادثة جديدة.",
+                                        reply_markup=util.ai_kb())
+        return
+    if ctx.user_data.get("ai_mode") and word in (util.BTN_BACK, util.BTN_MENU):
+        ctx.user_data["ai_mode"] = False
+        await update.message.reply_text(
+            util.menu_hint(db.is_admin(uid)),
+            reply_markup=util.main_menu(db.is_admin(uid)))
+        return
+    if ctx.user_data.get("ai_mode") and text and not text.startswith("/"):
+        await _ai_chat(update, ctx, db, uid, u, text)
+        return
     if word == util.BTN_BACK and db.is_admin(uid):
         return  # the owner's panel handler answers this one
     if word in (util.BTN_MENU, util.BTN_BACK):
