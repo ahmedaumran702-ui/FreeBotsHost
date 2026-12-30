@@ -182,7 +182,10 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         except Exception:
             pass
     if not os.path.isfile(path):
-        await q.message.reply_text("لا أجد الملف على السيرفر، ارفعه مرة أخرى.")
+        await q.message.reply_text(
+            "هذا الملف غير محفوظ على السيرفر، فلا يمكن فحصه. "
+            "إذا رفعته ورفضه الفحص فسبب الرفض في الرسالة التي وصلتك عند الرفع.")
+        return
         return
     try:
         size = os.path.getsize(path)
