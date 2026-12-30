@@ -647,6 +647,7 @@ async def post_init(app: Application):
                 pass
     runner.auto_restart = db.state["settings"].get("auto_restart", True)
     runner.mem_for = db.mem_limit
+    runner.plan_max = db.run_limit
     if not db.state.get("_gift5"):
         db.state["settings"]["gift_amount"] = 5
         db.state["_gift5"] = True
