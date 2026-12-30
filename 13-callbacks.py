@@ -193,8 +193,10 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         size = 0
     if size > config.AI_MAX_FILE:
         await q.message.reply_text(
-            "الملف أكبر من التي الذكاء يقدر يقراه (%d كيلو)."
-            % (config.AI_MAX_FILE // 1024))
+            "الملف حجمه %s، والحد الأقصى للفحص %s.\n"
+            "اقسم الملف إلى أجزاء أصغر وارفع كل جزء، أو احذف الأجزاء "
+            "غير المستخدمة ثم أعد المحاولة."
+            % (util.fmt_size(size), util.fmt_size(config.AI_MAX_FILE)))
         return
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -203,36 +205,92 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         await q.message.reply_text("قراءة الملف فشلت: %r" % e)
         return
 
-    await q.message.reply_text("ببعت الملف للذكاء..." if act == "aicheck"
-                               else "بصلّح الملف بالذكاء...")
+    parts = ai.split_chunks(code, config.AI_CHUNK)
+    total = len(parts)
+    used = parts[:config.AI_CHUNK_MAX]
+    partial_note = ""
+    if total > config.AI_CHUNK_MAX:
+        partial_note = ("\nملاحظة: الملف كبير (%d جزء)، وتم فحص أهم %d جزء منه."
+                        % (total, config.AI_CHUNK_MAX))
+    note = await q.message.reply_text(
+        ("بفحص الملف على %d جزء..." % len(used)) if act == "aicheck"
+        else ("بصلّح الملف على %d جزء..." % len(used)))
     if act == "aicheck":
-        prompt = ("راجع كود هذا البوت وأخبرني المشاكل أو الأخطاء في نقاط قصيرة جدًا، "
-                  "دون ما ترجع كود.\n\n```\n" + code[:60000] + "\n```")
-        try:
-            out = await ai.ask([{"role": "user", "content": prompt}],
-                               agent="explain", max_tokens=800, db=db)
-        except Exception as e:
-            print("[ai] check failed: %r" % e, flush=True)
-            await q.message.reply_text("الذكاء غير متاح الآن، حاول مرة أخرى.")
-            return
+        report, done = [], 0
+        for i, part in enumerate(used, 1):
+            prompt = ("هذا الجزء %d من %d من كود بوت. اذكر المشاكل أو الأخطاء "
+                      "فيه في نقاط قصيرة جدًا، دون أي كود. لو ما فيه مشاكل "
+                      "قل: لا مشاكل.\n\n```\n%s\n```" % (i, len(used), part))
+            try:
+                out = await ai.ask([{"role": "user", "content": prompt}],
+                                   agent="explain", max_tokens=600, db=db)
+                report.append("الجزء %d:\n%s" % (i, out.strip()))
+                done += 1
+            except Exception as e:
+                print("[ai] check part %d failed: %r" % (i, e), flush=True)
+                report.append("الجزء %d: تعذر فحصه." % i)
+            if i % 5 == 0:
+                try:
+                    await note.edit_text("بفحص الملف... %d/%d" % (i, len(used)))
+                except Exception:
+                    pass
         ai.consume(db, uid, u)
         db.mark()
-        for part in _chunks(out):
-            await q.message.reply_text(part)
+        head = ("تقرير فحص %s (%s، %d جزء):" % (name, util.fmt_size(size), done))
+        body = "\n\n".join(report) + partial_note
+        for piece in _chunks(head + "\n\n" + body):
+            await q.message.reply_text(piece)
         return
 
-    prompt = ("صلّح الأخطاء في كود هذا البوت، ورجّع الملف كامل جاهز للتشغيل "
-              "داخل ```...``` دون أي شرح.\n\n```\n" + code[:60000] + "\n```")
-    try:
-        out = await ai.ask([{"role": "user", "content": prompt}],
-                           agent="fix", max_tokens=config.AI_MAX_TOKENS, db=db)
-    except Exception as e:
-        print("[ai] fix failed: %r" % e, flush=True)
-        await q.message.reply_text("الذكاء غير متاح الآن، حاول مرة أخرى.")
-        return
-    ai.consume(db, uid, u)
-    db.mark()
-    fixed = ai.code_block(out)
+    if total <= 2:
+        prompt = ("صلّح الأخطاء في كود هذا البوت، وأعد الملف كاملًا جاهزًا "
+                  "للتشغيل داخل ```...``` دون أي شرح.\n\n```\n" + code + "\n```")
+        try:
+            out = await ai.ask([{"role": "user", "content": prompt}],
+                               agent="fix", max_tokens=config.AI_MAX_TOKENS,
+                               db=db)
+        except Exception as e:
+            print("[ai] fix failed: %r" % e, flush=True)
+            await q.message.reply_text("الذكاء غير متاح الآن، حاول مرة أخرى.")
+            return
+        fixed = ai.code_block(out)
+    else:
+        fix_parts = ai.split_chunks(code, config.AI_FIX_CHUNK)[
+            :config.AI_CHUNK_MAX]
+        used = fix_parts
+        try:
+            await note.edit_text("بصلّح الملف على %d جزء..." % len(used))
+        except Exception:
+            pass
+        out_parts, bad = [], 0
+        for i, part in enumerate(used, 1):
+            prompt = ("هذا الجزء %d من %d من ملف بوت. صلّح الأخطاء فيه فقط "
+                      "وأعده كما هو بعد التصحيح داخل ``` من غير أي شرح. "
+                      "لا تحذف أي سطر سليم.\n\n```\n%s\n```" % (i, len(used),
+                                                                   part))
+            try:
+                out = await ai.ask([{"role": "user", "content": prompt}],
+                                   agent="fix", max_tokens=2600, db=db)
+                piece = ai.code_block(out)
+                if piece.strip():
+                    out_parts.append(piece if piece.endswith("\n")
+                                     else piece + "\n")
+                else:
+                    out_parts.append(part)
+                    bad += 1
+            except Exception as e:
+                print("[ai] fix part %d failed: %r" % (i, e), flush=True)
+                out_parts.append(part)
+                bad += 1
+            if i % 5 == 0:
+                try:
+                    await note.edit_text("بصلّح الملف... %d/%d" % (i, len(used)))
+                except Exception:
+                    pass
+        fixed = "".join(out_parts)
+        if bad:
+            partial_note = ("\nتنبيه: %d جزء لم يتغير لأن الذكاء لم يعدله."
+                            % bad) + partial_note
     if not fixed:
         await q.message.reply_text("الذكاء مرجّعش كود. حاول مرة أخرى.")
         return
@@ -285,6 +343,7 @@ async def _ai_file(q, ctx, db, runner, uid, u, idx, meta, act):
         u["files"].append(entry)
     db.mark()
     await q.message.reply_text(
+        (partial_note.strip() + "\n" if partial_note.strip() else "") +
         "النسخة المصححة اتحفظت باسم: %s\nستجدها في ملفاتي، وشغّلها لما تحب."
         % newname)
 
