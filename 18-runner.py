@@ -19,8 +19,25 @@ PIP_NAMES = {"telebot": "pyTelegramBotAPI", "PIL": "Pillow", "cv2": "opencv-pyth
              "sklearn": "scikit-learn", "dotenv": "python-dotenv"}
 
 
+_UID_MAP = {}          # telegram id -> OS uid, allocated once per process
+_UID_NEXT = [20000]
+
+
 def _alloc_num(uid):
-    return 20000 + (int(uid) % 40000)
+    """A unique OS uid per Telegram id, never derived from the number itself.
+
+    The old formula (20000 + uid % 40000) made two accounts 40000 apart share
+    one uid, which is a full cross-account read/write. Allocation is sequential
+    and remembered for the life of the process; every start re-chowns the
+    user's own tree, so a new process simply allocates fresh uids.
+    """
+    key = int(uid)
+    got = _UID_MAP.get(key)
+    if got is None:
+        got = _UID_NEXT[0]
+        _UID_NEXT[0] += 1
+        _UID_MAP[key] = got
+    return got
 
 
 def _limits_for(uid, mem_mb=256):
@@ -91,6 +108,10 @@ class Runner:
     def running_count(self):
         return sum(1 for p in self.procs.values() if p.proc and p.proc.returncode is None)
 
+    def running_for(self, uid):
+        return sum(1 for p in self.procs.values()
+                   if p.uid == uid and p.proc and p.proc.returncode is None)
+
     def is_running(self, uid, fname=None):
         if fname is None:
             return any(p.uid == uid and p.proc and p.proc.returncode is None
@@ -148,12 +169,26 @@ class Runner:
             mem_mb = 256
         n = _alloc_num(uid)
         for root, _dirs, files in os.walk(udir):
-            os.chown(root, n, n)
-            os.chmod(root, 0o700)
+            try:
+                os.chown(root, n, n, follow_symlinks=False)
+                os.chmod(root, 0o700)
+            except OSError:
+                pass
             for fn in files:
                 fp = os.path.join(root, fn)
-                os.chown(fp, n, n)
-                os.chmod(fp, 0o600)
+                if os.path.islink(fp):
+                    # A symlink is the user's own file: give them the link,
+                    # never the target (that would hand over root-owned files).
+                    try:
+                        os.lchown(fp, n, n)
+                    except OSError:
+                        pass
+                    continue
+                try:
+                    os.chown(fp, n, n, follow_symlinks=False)
+                    os.chmod(fp, 0o600)
+                except OSError:
+                    pass
         try:
             os.remove(self.flag_path(uid, fname))
         except OSError:
@@ -204,6 +239,15 @@ class Runner:
     async def start(self, uid, fname, path, lang, token=None, env_vars=None):
         if self.is_running(uid, fname):
             return True, "يعمل بالفعل"
+        if self.running_for(uid) >= getattr(config, "USER_RUN_MAX", 2):
+            return False, ("عندك %d بوت شغّال بالفعل، والحد الأقصى %d في نفس الوقت. "
+                           "أوقف واحدًا أولًا."
+                           % (self.running_for(uid),
+                              getattr(config, "USER_RUN_MAX", 2)))
+        if self.running_for(uid) >= getattr(config, "USER_RUN_MAX", 2):
+            return False, ("عندك %d بوت شغّال بالفعل، والحد الأقصى %d في نفس الوقت."
+                           % (self.running_for(uid),
+                              getattr(config, "USER_RUN_MAX", 2)))
         if self.running_count() >= config.MAX_RUNNING:
             return False, "السيرفر ممتلئ الآن، حاول مرة أخرى بعد قليلًا"
         if self.total_mem_mb() > config.MEM_GUARD_MB:
@@ -246,23 +290,39 @@ class Runner:
                   % (uid, fname, proc.returncode, tail[-1200:]), flush=True)
             if attempt == 1 and lang == "python":
                 import re as _re
-                m = _re.search(r"No module named '([^'\.]+)", tail)
+                m = _re.search(r"No module named '([A-Za-z0-9_]{1,40})'", tail)
                 if m:
+                    # Only a known module name may be installed, and the name is
+                    # re-validated: never take a string from the user's log and
+                    # hand it to pip as root (that was a root code-execution bug).
                     mod = m.group(1)
-                    pip_name = PIP_NAMES.get(mod, mod)
-                    print("[runner] auto pip install %s for %s/%s" % (pip_name, uid, fname),
-                          flush=True)
-                    try:
-                        pi = await asyncio.create_subprocess_exec(
-                            "pip", "install", "--quiet", "--disable-pip-version-check",
-                            pip_name,
-                            stdout=asyncio.subprocess.DEVNULL,
-                            stderr=asyncio.subprocess.DEVNULL)
-                        await asyncio.wait_for(pi.wait(), timeout=120)
-                        if pi.returncode == 0:
-                            continue
-                    except Exception as e:
-                        print("[runner] pip install failed: %r" % e, flush=True)
+                    pip_name = PIP_NAMES.get(mod)
+                    if not pip_name:
+                        pip_name = None
+                        print("[runner] refusing auto install of %r" % mod,
+                              flush=True)
+                    if pip_name:
+                        print("[runner] auto pip install %s for %s/%s"
+                              % (pip_name, uid, fname), flush=True)
+                        try:
+                            pi = await asyncio.create_subprocess_exec(
+                                "pip", "install", "--quiet",
+                                "--disable-pip-version-check",
+                                "--no-input",
+                                "--target", os.path.join(udir, ".libs"),
+                                pip_name,
+                                env={"PATH": "/usr/local/bin:/usr/bin:/bin",
+                                     "HOME": udir, "TMPDIR": udir,
+                                     "PIP_NO_CACHE_DIR": "1"},
+                                cwd=udir, preexec_fn=_limits_for(uid, 256),
+                                stdout=asyncio.subprocess.DEVNULL,
+                                stderr=asyncio.subprocess.DEVNULL)
+                            await asyncio.wait_for(pi.wait(), timeout=120)
+                            if pi.returncode == 0:
+                                continue
+                        except Exception as e:
+                            print("[runner] pip install failed: %r" % e,
+                                  flush=True)
                     return False, ("الملف يحتاج إلى مكتبة ناقصة (%s) ومحاولة تثبيتها فشلت. "
                                    "آخر سطور الخطأ:\n%s") % (mod, tail[-1200:])
             if proc.returncode == 0:
