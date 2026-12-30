@@ -55,5 +55,18 @@ SITE_ACCOUNT_GUARD = 90                # stop new sites at this many Pages proje
 SITE_FREE_BYTES = 3 * 1024 * 1024
 SITE_PRO_BYTES = 20 * 1024 * 1024
 
+# AI inside the chat. Free providers only, and every call is capped per user
+# per day so the shared free quota survives.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+AI_MODEL_GEMINI = os.environ.get("AI_MODEL_GEMINI", "gemini-3.1-flash-lite")
+AI_MODEL_GROQ = os.environ.get("AI_MODEL_GROQ", "openai/gpt-oss-120b")
+AI_DAILY_FREE = 30                     # messages per free user per day
+AI_DAILY_PRO = 100                     # per Pro user per day
+AI_DAILY_GLOBAL = 400                  # whole bot per day
+AI_MAX_TOKENS = 1500                   # output cap per reply
+AI_TIMEOUT = 60                        # seconds per provider call
+AI_MAX_FILE = 100 * 1024               # biggest file we send to the model
+
 LANGS = {"py": "python", "php": "php"}
 LANG_LABEL = {"python": "بايثون", "php": "PHP"}
