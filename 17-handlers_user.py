@@ -19,6 +19,7 @@ import ai
 import cf
 import sites
 import util
+from runner import extract_token
 from handlers_owner import ban_and_report, new_user_card, referral_reward
 from db import (DEFAULT_WELCOME as DB_DEFAULT_WELCOME, UPLOAD_COST,
                 INVITE_REWARD, SITE_COST)
@@ -332,7 +333,7 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         old = u["files"][names.index(fname)]
         # Keep the stored token honest: if the new copy carries its own token,
         # that one wins over whatever the previous version had.
-        meta["token"] = runner.extract_token(path) or old.get("token")
+        meta["token"] = extract_token(path) or old.get("token")
         meta["added"] = old.get("added", meta["added"])
         if runner.is_running(uid, fname):
             await runner.stop(uid, fname)
@@ -362,6 +363,21 @@ GH_RE = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)"
                     r"(?:/(?:blob|tree)/([\w.\-/]+))?", re.I)
 GH_MAX_BYTES = 4 * 1024 * 1024
 GH_MAX_FILES = 400
+
+
+def _gh_reason(err):
+    """A plain explanation for a failed GitHub fetch."""
+    msg = str(err or "")
+    if "http 404" in msg:
+        return ("الملف أو الريبو غير موجود، أو الريبو خاص. "
+                "لازم يكون عام، أو ابعت رابط الملف نفسه.")
+    if "http 403" in msg or "http 429" in msg:
+        return "GitHub رفض الطلب مؤقتًا (حد الطلبات). جرّب بعد دقيقة."
+    if "too big" in msg:
+        return "الحجم أكبر من %s." % util.fmt_size(GH_MAX_BYTES)
+    if "http 5" in msg:
+        return "مشكلة مؤقتة عند GitHub. جرّب بعد قليل."
+    return "خطأ شبكة أو رابط غير صالح (%s)." % msg[:90]
 
 
 def _gh_parts(url):
@@ -398,7 +414,18 @@ async def _gh_import(update, ctx, db, uid, u, url):
                                     "الريبو أو رابط الريبو نفسه.")
                 return True
             ref, path = bits[0], bits[1]
-            data = await _gh_fetch_file(owner, repo, path, ref)
+            data = None
+            err = None
+            for _try in range(2):
+                try:
+                    data = await _gh_fetch_file(owner, repo, path, ref)
+                    break
+                except Exception as e:
+                    err = e
+            if data is None:
+                await msg.edit_text("جلب الملف من GitHub فشل: %s"
+                                    % _gh_reason(err))
+                return True
             base = os.path.basename(path)
             return await _gh_store(update, ctx, db, uid, u, msg, base, data,
                                    url, max_files)
@@ -415,12 +442,11 @@ async def _gh_import(update, ctx, db, uid, u, url):
                 last = e
                 blob = None
         if blob is None:
-            await msg.edit_text(
-                "لم أستطع تنزيل الريبو (%r). تأكد أنه عام وأن حجمه أقل من %s."
-                % (last, util.fmt_size(GH_MAX_BYTES)))
+            await msg.edit_text("تنزيل الريبو من GitHub فشل: %s"
+                                % _gh_reason(last))
             return True
     except Exception as e:
-        await msg.edit_text("جلب الملف من GitHub فشل: %r" % e)
+        await msg.edit_text("جلب الملف من GitHub فشل: %s" % _gh_reason(e))
         return True
 
     try:
@@ -521,7 +547,7 @@ async def _gh_store(update, ctx, db, uid, u, msg, base, data, url, max_files):
             "token": None, "review": "approved", "paid_points": 0}
     if base in have:
         old = u["files"][have.index(base)]
-        meta["token"] = runner.extract_token(path) or old.get("token")
+        meta["token"] = extract_token(path) or old.get("token")
         meta["added"] = old.get("added", meta["added"])
         u["files"][have.index(base)] = meta
     else:
@@ -649,7 +675,7 @@ async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
     note = ""
     if base in have:
         old = u["files"][have.index(base)]
-        meta["token"] = runner.extract_token(path) or old.get("token")
+        meta["token"] = extract_token(path) or old.get("token")
         meta["added"] = old.get("added", meta["added"])
         if runner.is_running(uid, base):
             await runner.stop(uid, base)
