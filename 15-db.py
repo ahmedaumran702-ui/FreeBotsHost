@@ -228,6 +228,16 @@ class DB:
             pass
         return config.MEM_FREE_MB
 
+    def run_limit(self, uid):
+        """How many bots this user may run at once, from the plan."""
+        try:
+            u = self.user(uid)
+            if self.is_owner(uid) or (u and self.pro_active(u)):
+                return config.RUN_PRO_MAX
+        except Exception:
+            pass
+        return config.RUN_FREE_MAX
+
     def pro_active(self, u):
         """Bot subscription (Python/PHP hosting)."""
         return u.get("plan") == "pro" and u.get("pro_until", 0) > time.time()
