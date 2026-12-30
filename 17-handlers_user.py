@@ -1429,18 +1429,21 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         max_files, max_size = db.limits_for(uid, u)
         me = await ctx.bot.get_me()
         running = sum(1 for f in u["files"] if runner.is_running(uid, f["name"]))
+        _ok, ai_used, ai_limit = ai.quota(db, uid, u)
         await update.message.reply_text(
             "الاسم: %s\nالرقم (ID): <code>%d</code>\n"
             "اشتراك البوتات: %s\nاشتراك المواقع: %s\n"
             "النقاط: %d\n"
             "الملفات: %d / %s (تعمل الآن: %d)\n"
             "المواقع: %d\n"
+            "رسائل الذكاء الاصطناعي اليوم: %d من %d\n"
             "دعوت: %d\nرابط دعوتك: https://t.me/%s?start=%d"
             % (u["name"], uid, util.fmt_plan(db, u), util.fmt_site_plan(db, u),
                u.get("points", 0),
                len(u["files"]),
                ("∞" if db.pro_active(u) or db.is_owner(uid) else str(max_files)), running,
                len(u.get("sites", [])),
+               ai_used, ai_limit,
                u.get("refs", 0), me.username, uid),
             parse_mode="HTML", reply_markup=util.section_kb())
     elif word == util.BTN_INVITE:
