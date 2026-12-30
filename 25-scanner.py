@@ -47,6 +47,23 @@ _REVSHELL = re.compile(
 _SENSITIVE = re.compile(
     r"(/etc/shadow|/etc/passwd|/root/\.ssh|\.ssh/id_(rsa|ed25519|ecdsa|dsa)|"
     r"\.aws/credentials|\.bash_history)", re.I)
+# The host's own files and the platform's secrets. A user bot has no business
+# anywhere near these: the bot's state file holds every user and every token,
+# and /tmp/hostbot is where every other user's files live.
+_HOST_PATHS = re.compile(
+    r"(/tmp/hostbot|/app/state\.json|(^|[/\"'])state\.json|"
+    r"/proc/(\d+|self)/environ|/proc/(\d+|self)/cmdline|/etc/secrets|"
+    r"\.vault|/tmp/run_|users/\d{6,}|run_[A-Za-z0-9_.-]+\.log)", re.I)
+# Environment names that belong to the platform, not to the user's bot.
+# BOT_TOKEN is deliberately absent: the runner hands each user bot its own
+# token under that name, and reading it is normal.
+_HOST_ENV = {"BACKUP_CHAT_ID", "CLOUDFLARE_API_TOKEN",
+             "CLOUDFLARE_ACCOUNT_ID", "SETUP_SECRET", "OWNER_IDS",
+             "SITE_BASE_URL", "RENDER_EXTERNAL_URL", "RAILWAY_PUBLIC_DOMAIN",
+             "DATABASE_URL", "RAILWAY_ENVIRONMENT"}
+# Process inspection, which is how one bot reads another's command line/token.
+_PROC_SNOOP = re.compile(r"(ps\s+(-[a-z]+\s+)*(aux|ax|ef|e)|pgrep\s+-a|/proc/\d+)", re.I)
+
 # Throwaway drop boxes used to ship stolen data out.
 _EXFIL = re.compile(r"(webhook\.site|pastebin\.com/raw|discord(app)?\.com/api/webhooks)", re.I)
 
@@ -197,8 +214,32 @@ def _judge_python(text):
             reject = reject or "استيراد موديول ديناميكي"
         elif full in ("os.kill", "os.killpg"):
             reject = reject or "قتل عمليات"
+        elif full in ("os.getenv", "os.environ.get", "os.environ.setdefault"):
+            key = _const_str(node)
+            if key in _HOST_ENV:
+                reject = reject or "قراءة أسرار السيرفر (%s)" % key
+        elif full in ("os.environ.copy", "dict"):
+            arg = node.args[0] if node.args else None
+            if full == "os.environ.copy" or (
+                    full == "dict" and arg is not None
+                    and isinstance(arg, ast.Attribute)
+                    and arg.attr == "environ"):
+                reject = reject or "قراءة كل متغيرات البيئة"
+        elif full in ("os.listdir", "os.scandir", "glob.glob", "os.walk"):
+            arg = _const_str(node)
+            if arg and _HOST_PATHS.search(arg):
+                reject = reject or "تصفح ملفات السيرفر"
+        elif full in ("shutil.copy", "shutil.copy2", "shutil.copyfile",
+                      "shutil.move", "os.rename", "os.link"):
+            args = [_const_str(node)]
+            if any(a and _HOST_PATHS.search(a) for a in args):
+                reject = reject or "نسخ ملفات السيرفر"
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _HOST_PATHS.search(node.value):
+                reject = reject or "محاولة وصول لملفات السيرفر"
+            elif node.value.strip() in _HOST_ENV:
+                reject = reject or "محاولة قراءة أسرار السيرفر"
             verdict, reason = _literal_verdict(node.value)
             if verdict == "ban":
                 return verdict, reason
@@ -241,6 +282,13 @@ def _text_verdict(text):
         return "ban", "شل عكسي"
     if _EXFIL.search(text):
         return "reject", "قناة تسريب بيانات"
+    if _HOST_PATHS.search(text):
+        return "reject", "محاولة وصول لملفات السيرفر"
+    if _PROC_SNOOP.search(text):
+        return "reject", "تصفح عمليات السيرفر"
+    for name in _HOST_ENV:
+        if re.search(r"(environ|getenv|\$_ENV|\$_SERVER)[^\n]{0,40}%s" % name, text):
+            return "reject", "محاولة قراءة أسرار السيرفر (%s)" % name
     return "", ""
 
 
