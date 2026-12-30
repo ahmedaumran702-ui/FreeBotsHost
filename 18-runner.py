@@ -193,12 +193,12 @@ class Runner:
 
     async def start(self, uid, fname, path, lang, token=None, env_vars=None):
         if self.is_running(uid, fname):
-            return True, "شغال بالفعل"
+            return True, "يعمل بالفعل"
         if self.running_count() >= config.MAX_RUNNING:
-            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+            return False, "السيرفر ممتلئ الآن، حاول مرة أخرى بعد قليلًا"
         if self.total_mem_mb() > config.MEM_GUARD_MB:
-            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
-                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
+            return False, ("السيرفر مشغول الآن والذاكرة شبه متملية. "
+                           "حاول مرة أخرى بعد قليلًا أو أغلق ملف من ملفاتك.")
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
@@ -215,7 +215,7 @@ class Runner:
                 proc = await self._spawn(uid, fname, path, lang, env_token, udir,
                                          extra_env=env_vars)
             except Exception as e:
-                return False, "مش قادر أشغّل الملف: %s" % e
+                return False, "لا أستطيع أشغّل الملف: %s" % e
             p.proc, p.stopping, p.started_at = proc, False, time.time()
             p.path, p.lang = path, lang
             p.env = dict(env_vars or {})
@@ -253,19 +253,19 @@ class Runner:
                             continue
                     except Exception as e:
                         print("[runner] pip install failed: %r" % e, flush=True)
-                    return False, ("الملف محتاج مكتبة ناقصة (%s) ومحاولة تثبيتها فشلت. "
+                    return False, ("الملف يحتاج إلى مكتبة ناقصة (%s) ومحاولة تثبيتها فشلت. "
                                    "آخر سطور الخطأ:\n%s") % (mod, tail[-1200:])
             if proc.returncode == 0:
                 return False, (
-                    "الملف اشتغل وخلص على طول (كود 0) من غير ما يفضل شغال.\n"
-                    "لو البوت بتاعك بيشتغل بـ webhook (بيستقبل التحديثات من تليجرام "
-                    "على رابط بدل ما يسأل بنفسه)، ده سلوكه الطبيعي ومش خطأ - "
-                    "الاستضافة لسه بتدعم البوتات اللي بتسأل بنفسها (long-poll) بس، "
+                    "الملف اشتغل وخلص مباشرة (كود 0) دون ما يبقى يعمل.\n"
+                    "إذا كان البوت الخاص بك يعمل بـ webhook (يستقبل التحديثات من تليجرام "
+                    "على رابط بدل أن يسأل بنفسه)، فهذا سلوكه الطبيعي وليس خطأ - "
+                    "الاستضافة ما زالت تدعم البوتات التي تسأل بنفسها (long-poll) فقط، "
                     "ودعم webhook جاي قريب.\n"
                     "آخر سطور:\n%s") % tail[-1200:]
             return False, "الملف مات فور التشغيل (كود %s). آخر سطور الخطأ:\n%s" % (
                 proc.returncode, tail[-1200:])
-        return False, "مش قادر أشغّل الملف."
+        return False, "لا أستطيع أشغّل الملف."
 
     async def bot_username(self, token):
         """Which bot does this token belong to? getMe only, never getUpdates.
@@ -356,8 +356,8 @@ class Runner:
                         try:
                             await self.notify(
                                 p.uid,
-                                "الاستقبال في %s كان واقف، فقفلته وشغّلته تاني. "
-                                "ابعت /start مرة كمان." % p.file)
+                                "الاستقبال في %s كان واقف، فقفلته وشغّلته مرة أخرى. "
+                                "أرسل /start مرة أيضًا." % p.file)
                         except Exception:
                             pass
                 except Exception as e:
@@ -381,7 +381,7 @@ class Runner:
             if other and other == token:
                 await self.stop(p.uid, p.file)
                 await self.notify(
-                    uid, "لقيت ملف تاني (%s) شغال بنفس توكن البوت، وقّفته عشان "
+                    uid, "وجدت ملفًا آخر (%s) يعمل بنفس توكن البوت، فأوقفته لكي "
                          "مايحصلش تعارض في التحديثات." % p.file)
 
     async def set_webhook(self, token, url):
@@ -407,15 +407,15 @@ class Runner:
     async def start_webhook(self, uid, fname, path, token):
         import secrets
         if self.is_running(uid, fname):
-            return False, "الملف شغال بالفعل"
+            return False, "الملف يعمل بالفعل"
         base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
         if not base:
-            return False, "مش قادر أحدد رابط السيرفر العام."
+            return False, "لا أستطيع أحدد رابط السيرفر العام."
         if self.running_count() >= config.MAX_RUNNING:
-            return False, "السيرفر ممتلئ دلوقتي، جرب تاني بعد شوية"
+            return False, "السيرفر ممتلئ الآن، حاول مرة أخرى بعد قليلًا"
         if self.total_mem_mb() > config.MEM_GUARD_MB:
-            return False, ("السيرفر مشغول دلوقتي والذاكرة شبه متملية. "
-                           "جرب تاني بعد شوية أو قفل ملف من ملفاتك.")
+            return False, ("السيرفر مشغول الآن والذاكرة شبه متملية. "
+                           "حاول مرة أخرى بعد قليلًا أو أغلق ملف من ملفاتك.")
         udir = path.rsplit("/", 1)[0]
         key = self._key(uid, fname)
         p = self.procs.get(key) or Proc(uid, fname)
@@ -429,7 +429,7 @@ class Runner:
                                      wh_port=p.wh_port)
         except Exception as e:
             p.wh = False
-            return False, "مش قادر أشغّل سيرفر PHP: %s" % e
+            return False, "لا أستطيع أشغّل سيرفر PHP: %s" % e
         p.proc, p.stopping, p.started_at = proc, False, time.time()
         if p.monitor is None or p.monitor.done():
             p.monitor = asyncio.ensure_future(self._watch(p))
@@ -441,13 +441,13 @@ class Runner:
         url = "%s/wh/%s/%s/%s" % (base, uid, fname, p.wh_secret)
         ok, desc = await self.set_webhook(token, url)
         if not ok:
-            return False, "شغّلت سيرفر PHP بس تليجرام رفض تسجيل الـ webhook: %s" % desc
-        return True, "شغال كـ webhook"
+            return False, "شغّلت سيرفر PHP فقط تليجرام رفض تسجيل الـ webhook: %s" % desc
+        return True, "يعمل كـ webhook"
 
     async def stop(self, uid, fname):
         p = self.procs.get(self._key(uid, fname))
         if not p or not p.proc or p.proc.returncode is not None:
-            return False, "مش شغال"
+            return False, "لا يعمل"
         p.stopping = True
         try:
             open(self.flag_path(uid, fname), "w").close()
@@ -476,7 +476,7 @@ class Runner:
             except asyncio.TimeoutError:
                 continue
         if p.proc.returncode is None:
-            return False, "السيرفر رفض يوقف العملية. جرب إعادة التشغيل أو استنى شوية."
+            return False, "السيرفر رفض يوقف العملية. جرّب إعادة التشغيل أو استنى قليلًا."
         return True, "اتوقف"
 
     async def stop_all(self, uid):
@@ -536,7 +536,7 @@ class Runner:
             except Exception as e:
                 print("[runner] crash handler failed: %r" % (e,), flush=True)
         else:
-            await self.notify(p.uid, "الملف %s وقع (كود %s)، بشغّله تاني..."
+            await self.notify(p.uid, "الملف %s وقع (كود %s)، أعيد تشغيله..."
                               % (p.file, code))
         p.proc = None
         path = os.path.join(config.USERS_DIR, str(p.uid), p.file)
@@ -547,19 +547,19 @@ class Runner:
             if not ok:
                 if self.on_exit:
                     await self.on_exit(p.uid, p.file, code, False)
-                await self.notify(p.uid, "مش قادر أعيد تشغيل %s: %s" % (p.file, msg))
+                await self.notify(p.uid, "لا أستطيع أعيد تشغيل %s: %s" % (p.file, msg))
 
     def tail_log(self, uid, fname, lines=30):
         lp = self.log_path(uid, fname)
         if not os.path.exists(lp):
-            return "مفيش سجلات لسه."
+            return "لا توجد سجلات بعد."
         with open(lp, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - 8000))
             data = f.read().decode("utf-8", "replace")
         out = "\n".join(data.splitlines()[-lines:]).strip()
-        return out[-3500:] if out else "مفيش سجلات لسه."
+        return out[-3500:] if out else "لا توجد سجلات بعد."
 
     def truncate_log(self, uid, fname=None):
         if fname is not None:
