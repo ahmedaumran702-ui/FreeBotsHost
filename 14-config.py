@@ -18,7 +18,8 @@ PRO_MAX_FILES = 500
 PRO_MAX_SIZE = 20 * 1024 * 1024        # Bot API download limit
 MEM_FREE_MB = 120                      # a free bot over this gets a warning
 MEM_PRO_MB = 300                       # same for a Pro bot
-USER_RUN_MAX = 2            # one account may run this many bots at once
+RUN_FREE_MAX = 3            # bots one free account may run at the same time
+RUN_PRO_MAX = 10            # bots one Pro account may run at the same time
 MAX_RUNNING = 10                        # concurrent user bots on the free instance
 MEM_GUARD_MB = 380                      # refuse new bots when user processes use more than this
 
