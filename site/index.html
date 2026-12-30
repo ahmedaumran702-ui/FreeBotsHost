@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UltraHost — Free hosting for Telegram bots and websites</title>
+<meta name="description" content="UltraHost hosts Telegram bots (Python, PHP) and static websites for free. Log in with Telegram and start in a minute.">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121a23; --panel2:#16202b; --line:#22303d;
+    --text:#e8eef5; --muted:#9fb0c0; --brand:#2ea6ff; --ok:#3ddc97;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  a{color:var(--brand)}
+  .wrap{max-width:1000px;margin:0 auto;padding:24px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0 28px}
+  .logo{font-weight:700;font-size:20px;letter-spacing:.2px}
+  .logo span{color:var(--brand)}
+  .btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);
+       background:var(--panel2);color:var(--text);padding:11px 18px;border-radius:10px;
+       font-size:15px;font-weight:600;cursor:pointer;text-decoration:none}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#04121f}
+  .btn:disabled{opacity:.6;cursor:default}
+  h1{font-size:38px;line-height:1.2;margin:18px 0 12px;letter-spacing:-.5px}
+  h1 em{color:var(--brand);font-style:normal}
+  .sub{color:var(--muted);font-size:18px;max-width:640px}
+  .cta{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0 8px}
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin:34px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .card h3{margin:0 0 6px;font-size:16px}
+  .card p{margin:0;color:var(--muted);font-size:14.5px}
+  .plans{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin:10px 0 30px}
+  .plan{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .plan.pro{border-color:var(--brand)}
+  .plan h3{margin:0 0 4px;font-size:18px}
+  .price{font-size:15px;color:var(--ok);font-weight:700;margin-bottom:10px}
+  .plan ul{margin:0;padding-left:18px;color:var(--muted);font-size:14.5px}
+  .plan li{margin:5px 0}
+  .auth{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin:10px 0 40px}
+  .auth h2{margin:0 0 6px;font-size:19px}
+  .auth p{margin:0 0 14px;color:var(--muted);font-size:14.5px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  input[type=text]{background:#0d151d;border:1px solid var(--line);color:var(--text);
+       padding:11px 14px;border-radius:10px;font-size:17px;letter-spacing:4px;width:170px}
+  .note{font-size:14px;color:var(--muted);margin-top:10px;min-height:20px}
+  .note.err{color:#ff8a8a}
+  .note.ok{color:var(--ok)}
+  footer{border-top:1px solid var(--line);padding:18px 0;color:var(--muted);font-size:13.5px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Ultra<span>Host</span></div>
+    <div class="row">
+      <a class="btn" href="https://t.me/FreeBotsHostBot">Open the bot</a>
+      <button class="btn primary" id="loginTop">Log in with Telegram</button>
+    </div>
+  </header>
+
+  <main>
+    <h1>Host your Telegram bot or website, <em>free</em>.</h1>
+    <p class="sub">Upload a Python or PHP bot, or a ready-made website, and get it running in a minute.
+       No server, no card, no setup. Log in with Telegram and everything you upload appears in the bot.</p>
+
+    <div class="cta">
+      <button class="btn primary" id="loginMain">Log in with Telegram</button>
+      <a class="btn" href="https://t.me/FreeBotsHostBot">See the bot</a>
+    </div>
+
+    <div class="grid">
+      <div class="card"><h3>Bots in Python and PHP</h3><p>Send a file, it is scanned for unsafe code, then you start and stop it yourself.</p></div>
+      <div class="card"><h3>Static websites</h3><p>Upload a zip with index.html and get a live link right away.</p></div>
+      <div class="card"><h3>AI inside the bot</h3><p>Ask for code, review a file, fix it, or have a bot written for you.</p></div>
+      <div class="card"><h3>Logs and restarts</h3><p>Read your bot logs, restart it, or let it restart itself when it stops.</p></div>
+    </div>
+
+    <div class="plans">
+      <div class="plan">
+        <h3>Free</h3>
+        <div class="price">0 — no card</div>
+        <ul>
+          <li>3 bot files, 1 MB each</li>
+          <li>1 website, up to 3 MB</li>
+          <li>30 AI messages a day</li>
+          <li>Logs, restarts, backups</li>
+        </ul>
+      </div>
+      <div class="plan pro">
+        <h3>Pro</h3>
+        <div class="price">Activated by the developer</div>
+        <ul>
+          <li>Unlimited bot files, 20 MB each</li>
+          <li>5 websites, 20 MB each, PHP included</li>
+          <li>100 AI messages a day</li>
+          <li>300 MB memory per bot</li>
+        </ul>
+      </div>
+    </div>
+
+    <section class="auth" id="authBox">
+      <h2>Log in with Telegram</h2>
+      <p id="authStep1">Press the button, open the login bot, then type the 6-digit code it sends you.</p>
+      <div class="row">
+        <button class="btn primary" id="startLogin">Get my code</button>
+      </div>
+      <div class="row hidden" id="codeRow" style="margin-top:14px">
+        <a class="btn" id="botLink" target="_blank" rel="noopener">Open @UltraHostLoginBot</a>
+        <input type="text" id="codeInput" inputmode="numeric" maxlength="6" placeholder="000000">
+        <button class="btn primary" id="verifyBtn">Confirm</button>
+      </div>
+      <div class="note" id="note"></div>
+    </section>
+  </main>
+
+  <footer>UltraHost — free hosting for Telegram bots and websites. Log in is required to use the bot.</footer>
+</div>
+
+<script>
+(function(){
+  var state = {nonce: null};
+  var note = document.getElementById('note');
+  function say(msg, kind){ note.textContent = msg; note.className = 'note' + (kind ? ' ' + kind : ''); }
+
+  function start(){
+    say('Preparing your code…');
+    fetch('/auth/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(!d || !d.link){ say('Could not start the login. Try again.', 'err'); return; }
+        state.nonce = d.nonce;
+        var a = document.getElementById('botLink');
+        a.href = d.link;
+        document.getElementById('codeRow').classList.remove('hidden');
+        say('Open the login bot and press Start. It will send you a 6-digit code.');
+        window.open(d.link, '_blank');
+      })
+      .catch(function(){ say('Network error. Try again.', 'err'); });
+  }
+
+  function verify(){
+    var code = (document.getElementById('codeInput').value || '').trim();
+    if(!/^[0-9]{6}$/.test(code)){ say('The code is 6 digits.', 'err'); return; }
+    if(!state.nonce){ say('Press "Get my code" first.', 'err'); return; }
+    say('Checking…');
+    fetch('/auth/verify', {method:'POST', headers:{'Content-Type':'application/json'},
+                           body: JSON.stringify({nonce: state.nonce, code: code})})
+      .then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); })
+      .then(function(res){
+        if(res.ok && res.d && res.d.ok){
+          say('You are logged in. Open the bot to start.', 'ok');
+          setTimeout(function(){ window.location.href = 'https://t.me/FreeBotsHostBot'; }, 1200);
+        } else {
+          say((res.d && res.d.error) || 'The code is wrong or expired.', 'err');
+        }
+      })
+      .catch(function(){ say('Network error. Try again.', 'err'); });
+  }
+
+  ['loginTop','loginMain','startLogin'].forEach(function(id){
+    var el = document.getElementById(id);
+    if(el) el.addEventListener('click', function(){
+      document.getElementById('authBox').scrollIntoView({behavior:'smooth'});
+      start();
+    });
+  });
+  document.getElementById('verifyBtn').addEventListener('click', verify);
+  document.getElementById('codeInput').addEventListener('keydown', function(e){
+    if(e.key === 'Enter') verify();
+  });
+})();
+</script>
+</body>
+</html>
