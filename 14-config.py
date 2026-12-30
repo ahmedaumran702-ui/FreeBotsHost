@@ -46,8 +46,8 @@ SITE_SLUG_MAX = 40
 SITE_SLUG_RESERVED = {"uh", "selftest", "www", "api", "admin", "app", "mail",
                       "appstudio-store", "freebotshost", "pages", "cdn"}
 
-# Every upload from a normal user waits for the owner's yes before it can run.
-REVIEW_UPLOADS = True
+# Uploads are accepted automatically once the static scan says they are clean;
+# nothing is sent to the owner for approval.
 
 SITE_FREE_MAX = 3                      # static sites per free user
 SITE_PRO_MAX = 0                       # 0 = no per-user cap for Pro
