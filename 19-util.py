@@ -208,17 +208,17 @@ def section_kb():
 
 
 def main_menu(admin=False):
+    """Every main button on screen at once: four rows, nothing hidden."""
     rows = [
-        [LBL_UPLOAD, LBL_FILES],
-        [LBL_ACCOUNT, LBL_INVITE],
-        [LBL_SITES, LBL_PRO],
-        [LBL_GIFT, LBL_TIPS],
-        [LBL_AI, LBL_USEFUL],
-        [LBL_CHANNELS],
+        [LBL_UPLOAD, LBL_FILES, LBL_SITES],
+        [LBL_PRO, LBL_ACCOUNT, LBL_GIFT],
+        [LBL_AI, LBL_TIPS, LBL_INVITE],
+        [LBL_USEFUL, LBL_CHANNELS],
     ]
     if admin:
         rows.append([LBL_PANEL])
-    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True,
+                               input_field_placeholder="اختر من الأزرار")
 
 
 def fmt_size(n):
