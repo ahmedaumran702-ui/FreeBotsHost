@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import re
 import time
@@ -355,6 +356,184 @@ async def _on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "روح على «ملفاتي» واختار الملف وشغّله بنفسك. "
         "لن يعمل تلقائيًا." % (fname, note, cost_note))
     await send_files_list(update.message, db, runner, uid, u)
+
+
+GH_RE = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)"
+                    r"(?:/(?:blob|tree)/([\w.\-/]+))?", re.I)
+GH_MAX_BYTES = 4 * 1024 * 1024
+GH_MAX_FILES = 400
+
+
+def _gh_parts(url):
+    m = GH_RE.search(url or "")
+    if not m:
+        return None
+    owner, repo, rest = m.group(1), m.group(2), m.group(3) or ""
+    repo = repo[:-4] if repo.endswith(".git") else repo
+    return owner, repo, rest
+
+
+async def _gh_fetch_file(owner, repo, path, ref=None):
+    url = "https://raw.githubusercontent.com/%s/%s/%s/%s" % (
+        owner, repo, ref or "HEAD", path)
+    return await util.fetch_url(url, GH_MAX_BYTES)
+
+
+async def _gh_import(update, ctx, db, uid, u, url):
+    """Download a bot from GitHub, scan it, and host the main file."""
+    import tarfile
+    parts = _gh_parts(url)
+    if not parts:
+        return False
+    owner, repo, rest = parts
+    msg = await update.message.reply_text("بجلب الملف من GitHub...")
+    max_files, max_size = db.limits_for(uid, u)
+    try:
+        if "/blob/" in (url or ""):
+            tail = url.split("/blob/", 1)[1].split("?")[0].split("#")[0]
+            bits = tail.split("/", 1)
+            if len(bits) != 2:
+                await msg.edit_text("رابط الملف غير مفهوم. أرسل رابط ملف داخل "
+                                    "الريبو أو رابط الريبو نفسه.")
+                return True
+            ref, path = bits[0], bits[1]
+            data = await _gh_fetch_file(owner, repo, path, ref)
+            base = os.path.basename(path)
+            return await _gh_store(update, ctx, db, uid, u, msg, base, data,
+                                   url, max_files)
+        # a repository: take the default branch tarball
+        last = None
+        for ref in ("main", "master"):
+            try:
+                blob = await util.fetch_url(
+                    "https://codeload.github.com/%s/%s/tar.gz/%s"
+                    % (owner, repo, ref), GH_MAX_BYTES, 40)
+                last = None
+                break
+            except Exception as e:
+                last = e
+                blob = None
+        if blob is None:
+            await msg.edit_text(
+                "لم أستطع تنزيل الريبو (%r). تأكد أنه عام وأن حجمه أقل من %s."
+                % (last, util.fmt_size(GH_MAX_BYTES)))
+            return True
+    except Exception as e:
+        await msg.edit_text("جلب الملف من GitHub فشل: %r" % e)
+        return True
+
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
+        members = [m for m in tf.getmembers()
+                   if m.isfile()
+                   and m.name.lower().endswith(scanner.SCAN_EXT)]
+        if len(members) > GH_MAX_FILES:
+            await msg.edit_text(
+                "الريبو فيه %d ملفًا نصيًا، والحد %d. "
+                "أرسل رابط ملف واحد بدل الريبو كله."
+                % (len(members), GH_MAX_FILES))
+            return True
+        cands = []
+        scanned = 0
+        for m in members:
+            if m.size > 2 * 1024 * 1024:
+                continue
+            try:
+                fh = tf.extractfile(m)
+                data = fh.read() if fh else b""
+            except Exception:
+                continue
+            if not data:
+                continue
+            scanned += 1
+            if m.name.lower().endswith((".py", ".php")):
+                cands.append((m.size, m.name, data))
+        if not cands:
+            await msg.edit_text(
+                "لا يوجد ملف بايثون أو PHP في الريبو (فحصت %d ملفًا نصيًا)."
+                % scanned)
+            return True
+        def _rank(c):
+            size, name, data = c
+            base = os.path.basename(name).lower()
+            nice = base in ("bot.py", "main.py", "app.py", "bot.php",
+                            "index.php", "run.py")
+            low = data[:20000].lower()
+            looks_bot = any(k in low for k in (b"telegram", b"telebot",
+                                               b"commandhandler", b"aiogram",
+                                               b"bot(", b"webhook"))
+            return (0 if nice else 1, 0 if looks_bot else 1,
+                    name.count("/"), -size)
+        cands.sort(key=_rank)
+        main_name, main_data, why = None, None, ""
+        for size, name, data in cands[:12]:
+            verdict, reason = scanner.scan_bytes(data, name)
+            if not verdict:
+                main_name, main_data = name, data
+                break
+            why = why or "%s: %s" % (name, reason)
+        if main_name is None:
+            await msg.edit_text(
+                "فحصت أكبر الملفات في الريبو ولم يصلح أيها للاستضافة (%s)."
+                % why[:200])
+            return True
+        return await _gh_store(update, ctx, db, uid, u, msg,
+                               os.path.basename(main_name), main_data,
+                               url, max_files)
+    except tarfile.TarError as e:
+        await msg.edit_text("الريبو ليس أرشيفًا صالحًا: %r" % e)
+        return True
+
+
+async def _gh_store(update, ctx, db, uid, u, msg, base, data, url, max_files):
+    lang = util.lang_of(base)
+    if not lang:
+        await msg.edit_text("الملف من GitHub ليس بايثون ولا PHP.")
+        return True
+    if len(data) > db.limits_for(uid, u)[1]:
+        await msg.edit_text("الملف أكبر من المسموح.")
+        return True
+    have = [f["name"] for f in u["files"]]
+    if base not in have and len(u["files"]) >= max_files:
+        await msg.edit_text("وصلت للحد الأقصى (%d ملف)." % max_files)
+        return True
+    free_upload = db.is_owner(uid) or db.pro_active(u)
+    if not free_upload and u.get("points", 0) < UPLOAD_COST:
+        await msg.edit_text("رصيدك غير كافٍ: الرفع يكلّف %d نقطة." % UPLOAD_COST)
+        return True
+    path = os.path.join(util.user_dir(uid), base)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    os.chmod(path, 0o644)
+    ok, out = await _syntax_check(path, lang)
+    if not ok:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        await msg.edit_text("خطأ في الملف %s:\n<code>%s</code>"
+                            % (base, out[-1200:]), parse_mode="HTML")
+        return True
+    meta = {"name": base, "file_id": None, "gh_url": url, "lang": lang,
+            "size": len(data), "added": int(time.time()), "running": False,
+            "token": None, "review": "approved", "paid_points": 0}
+    if base in have:
+        old = u["files"][have.index(base)]
+        meta["token"] = runner.extract_token(path) or old.get("token")
+        meta["added"] = old.get("added", meta["added"])
+        u["files"][have.index(base)] = meta
+    else:
+        u["files"].append(meta)
+    if not (db.is_owner(uid) or db.pro_active(u)):
+        u["points"] = u.get("points", 0) - UPLOAD_COST
+    db.mark()
+    print("[gh] accept uid=%s file=%s lang=%s url=%s"
+          % (uid, base, lang, url), flush=True)
+    await msg.edit_text(
+        "تم الجلب والفحص والحفظ: %s (%s).\nشغّله بنفسك من «ملفاتي»."
+        % (base, util.fmt_size(len(data))), parse_mode="HTML")
+    await send_files_list(update.message, db, runner, uid, u)
+    return True
 
 
 async def _bot_zip_upload(update, ctx, db, uid, u, doc, fname):
@@ -1267,6 +1446,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("الاشتراكات",
                                         reply_markup=util.section_kb())
         await update.message.reply_text(PRO_PAGE, reply_markup=kb)
+    elif _gh_parts(text):
+        await _gh_import(update, ctx, db, uid, u, text)
     elif not db.is_admin(uid):
         await update.message.reply_text(
             "لم أفهم الطلب.\nأرسل كلمة من هذه الكلمات:\n"
