@@ -23,6 +23,8 @@ BTN_TIPS = "tips"
 BTN_SITES = "sites"
 BTN_USEFUL = "useful"
 BTN_CHANNELS = "channels"
+BTN_AI = "ai"
+BTN_NEWCHAT = "newchat"
 BTN_BACK = "back"
 BTN_CANCEL = "cancel"
 
@@ -46,6 +48,8 @@ LBL_TIPS = "نصائح"
 LBL_SITES = "مواقعي"
 LBL_USEFUL = "بوتات مفيدة"
 LBL_CHANNELS = "قنوات مفيدة"
+LBL_AI = "اسأل الذكاء الاصطناعي"
+LBL_NEWCHAT = "محادثة جديدة"
 LBL_BACK = "رجوع"
 LBL_CANCEL = "إلغاء"
 
@@ -63,6 +67,8 @@ ALIASES = {
     LBL_USEFUL: BTN_USEFUL, BTN_USEFUL: BTN_USEFUL,
     LBL_CHANNELS: BTN_CHANNELS, BTN_CHANNELS: BTN_CHANNELS,
     LBL_PANEL: BTN_PANEL, BTN_PANEL: BTN_PANEL,
+    LBL_AI: BTN_AI, BTN_AI: BTN_AI,
+    LBL_NEWCHAT: BTN_NEWCHAT, BTN_NEWCHAT: BTN_NEWCHAT,
     LBL_BACK: BTN_BACK, BTN_BACK: BTN_BACK,
     LBL_CANCEL: BTN_CANCEL, "الغاء": BTN_CANCEL, BTN_CANCEL: BTN_CANCEL,
 }
@@ -191,6 +197,11 @@ def channels_kb(chs, admin=False):
     return InlineKeyboardMarkup(rows) if rows else None
 
 
+def ai_kb():
+    """Keyboard while talking to the assistant."""
+    return ReplyKeyboardMarkup([[LBL_NEWCHAT, LBL_BACK]], resize_keyboard=True)
+
+
 def section_kb():
     """Minimal keyboard while inside a section: menu and back."""
     return ReplyKeyboardMarkup([[LBL_MENU, LBL_BACK]], resize_keyboard=True)
@@ -202,7 +213,8 @@ def main_menu(admin=False):
         [LBL_ACCOUNT, LBL_INVITE],
         [LBL_SITES, LBL_PRO],
         [LBL_GIFT, LBL_TIPS],
-        [LBL_USEFUL, LBL_CHANNELS],
+        [LBL_AI, LBL_USEFUL],
+        [LBL_CHANNELS],
     ]
     if admin:
         rows.append([LBL_PANEL])
@@ -325,6 +337,9 @@ def file_kb(idx, running, manual_users=False):
                  InlineKeyboardButton("الجدولة", callback_data="f:sched:%d" % idx)])
     rows.append([InlineKeyboardButton("النسخ الاحتياطية", callback_data="f:vers:%d" % idx)])
     rows.append([InlineKeyboardButton("تحميل نسخة", callback_data="f:dl:%d" % idx)])
+    rows.append([InlineKeyboardButton("فحص بالذكاء الاصطناعي",
+                                      callback_data="f:aicheck:%d" % idx),
+                 InlineKeyboardButton("إصلاح", callback_data="f:aifix:%d" % idx)])
     rows.append([InlineKeyboardButton("تغيير التوكن", callback_data="f:token:%d" % idx)])
     rows.append([InlineKeyboardButton("حذف الملف", callback_data="f:del:%d" % idx)])
     rows.append([InlineKeyboardButton("رجوع", callback_data="f:back")])
