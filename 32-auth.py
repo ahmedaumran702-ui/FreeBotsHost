@@ -15,6 +15,8 @@ import time
 
 from aiohttp import web
 
+import config
+
 CODE_TTL = 600            # 10 minutes
 CODE_TRIES = 5
 SESSION_TTL = 30 * 86400  # 30 days
@@ -119,6 +121,9 @@ def add_routes(app, db, login_bot, site_dir=None):
     root = site_dir or SITE_DIR
 
     async def index(request):
+        public = getattr(config, "SITE_PUBLIC_URL", "")
+        if public and public.rstrip("/") not in str(request.url):
+            raise web.HTTPFound(public)
         path = os.path.join(root, "index.html")
         if not os.path.isfile(path):
             return web.Response(status=404, text="site not found")
