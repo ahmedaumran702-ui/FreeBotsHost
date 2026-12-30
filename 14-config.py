@@ -68,7 +68,8 @@ AI_MAX_TOKENS = 1500                   # output cap per reply
 AI_TIMEOUT = 90                        # seconds per provider call
 AI_MAX_FILE = 2 * 1024 * 1024         # hard cap for the AI file tools
 AI_CHUNK = 24 * 1024                   # size of one analysed piece
-AI_FIX_CHUNK = 16 * 1024                # smaller piece when rewriting code
+AI_FIX_CHUNK = 12 * 1024                # smaller piece when rewriting code
+AI_FIX_MAX = 160 * 1024                 # biggest file the fixer will rewrite
 AI_CHUNK_MAX = 60                      # pieces we will analyse in one go
 
 # --- website login ---
